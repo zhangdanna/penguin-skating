@@ -12,6 +12,8 @@ import {
 } from './theme'
 import { CENTER_X, stage } from './layout'
 import { SKIN_ITEMS, TRAY_PALETTES, BG_PALETTES } from '../utils/skin-manager'
+import { COIN_REWARD } from '../utils/coin-manager'
+import { CHECKIN_REWARDS } from '../utils/checkin-manager'
 import { drawBackgroundSwatch, drawTrayTexture, drawCoinIcon } from './skin-art'
 
 /**
@@ -225,11 +227,15 @@ export default class ShopScene {
 
   /**
    * 卡片左上角的小标签：给同页商品一点性格，别四张卡像同一个模板复制
+   *
+   * 档位跟着定价走（P2 上调后是 60 / 80 / 120 / 150 / 200）：
+   * 200 = 臻选、120~150 = 人气、60~80 = 新品。阈值写死没关系，但**必须**
+   * 让每一档都有商品落进来，否则整页标签会退化成同一个词。
    */
   getItemTag(item) {
     if (item.limited) return { text: '限定', bg: 'rgba(167,139,250,0.20)', fg: COLORS.lavenderDeep }
-    if (item.price >= 120) return { text: '臻选', bg: 'rgba(255,255,255,0.72)', fg: COLORS.orangeDeep }
-    if (item.price >= 90) return { text: '人气', bg: 'rgba(255,201,74,0.28)', fg: COLORS.yellowInk }
+    if (item.price >= 200) return { text: '臻选', bg: 'rgba(255,255,255,0.72)', fg: COLORS.orangeDeep }
+    if (item.price >= 120) return { text: '人气', bg: 'rgba(255,201,74,0.28)', fg: COLORS.yellowInk }
     return { text: '新品', bg: 'rgba(47,191,155,0.18)', fg: COLORS.mintDeep }
   }
 
@@ -619,10 +625,19 @@ export default class ShopScene {
     ctx.font = font(12.5)
     ctx.fillText('怎么赚雪花币', PLACEHOLDER.x + 32, y + 18)
 
+    // 数字直接从产出表读：调数值时只改 coin-manager / checkin-manager，
+    // 这张引导卡不会跟着写错（上一版这里是硬编码的，改完数值就成了假话）
+    const day4 = CHECKIN_REWARDS.find(r => r.coins && r.day !== 7)
+    const day7 = CHECKIN_REWARDS.find(r => r.coins && r.day === 7)
+
     ctx.fillStyle = 'rgba(31, 58, 95, 0.62)'
     ctx.font = font(10.5, 'normal')
-    ctx.fillText('首通 +2　·　首通三星 +3　·　解锁成就 +20', PLACEHOLDER.x + 18, y + 38)
-    ctx.fillText('签到 D4 +20　·　满签 D7 +60　·　新手礼 +60', PLACEHOLDER.x + 18, y + 54)
+    ctx.fillText(
+      `首通 +${COIN_REWARD.firstClear}　·　首通三星 +${COIN_REWARD.firstThreeStar}　·　解锁成就 +${COIN_REWARD.achievement}`,
+      PLACEHOLDER.x + 18, y + 38)
+    ctx.fillText(
+      `签到 D${day4 ? day4.day : 4} +${day4 ? day4.coins : 0}　·　满签 D${day7 ? day7.day : 7} +${day7 ? day7.coins : 0}　·　新手礼 +${COIN_REWARD.starter}`,
+      PLACEHOLDER.x + 18, y + 54)
   }
 
   renderFoot(ctx) {

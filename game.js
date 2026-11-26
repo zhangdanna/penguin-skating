@@ -34,6 +34,7 @@ import AchievementNotification from './js/ui/achievement-notification'
 import ReviveScene from './js/ui/revive-scene'
 import CheckinScene from './js/ui/checkin-scene'
 import ShopScene from './js/ui/shop-scene'
+import LevelMapScene from './js/ui/level-map-scene'
 import PrivacyScene from './js/ui/privacy-scene'
 import GameHUD, { UNDO_FOOD_COST } from './js/ui/game-hud'
 import { setButtonTapSound } from './js/ui/button'
@@ -234,6 +235,7 @@ export default class Main {
     if (!total) return
 
     if (this.menuScene) this.menuScene.setLevelTotal(total)
+    if (this.levelMapScene) this.levelMapScene.setLevelTotal(total)
     if (this.resultScene) this.resultScene.setLevelTotal(total)
     if (this.gameHUD) this.gameHUD.setLevelTotal(total)
   }
@@ -433,6 +435,7 @@ export default class Main {
       this.rankScene,
       this.achievementScene,
       this.checkinScene,
+      this.levelMapScene,
       this.pauseScene,
       this.resultScene,
       this.gameOverScene,
@@ -525,6 +528,69 @@ export default class Main {
   openShop() {
     if (!this.shopScene) return
     this.sceneManager.switchTo('shop')
+  }
+
+  /**
+   * 打开选关页
+   */
+  openLevelMap() {
+    if (!this.levelMapScene) return
+    this.sceneManager.switchTo('levels')
+  }
+
+  /**
+   * 已解锁到第几关（= 首页主按钮的那个数字）
+   *
+   * 唯一口径是存档里的 `gameProgress.unlockedLevel`；读不到就退回 1。
+   * 选关页、startLevelFromMap 都从这里取，不各写一份解析。
+   * @returns {number}
+   */
+  getUnlockedLevel() {
+    try {
+      const progress = wx.getStorageSync('gameProgress') || {}
+      const level = parseInt(progress.unlockedLevel, 10)
+      if (Number.isFinite(level) && level >= 1) return level
+    } catch (e) {
+      // 读档失败按「只有第 1 关」处理，不能让选关页整体崩掉
+    }
+    return 1
+  }
+
+  /**
+   * 某一关的历史最高星（0 = 没通过）
+   * @param {number} level
+   * @returns {number} 0~3
+   */
+  getLevelStars(level) {
+    try {
+      const saved = wx.getStorageSync(`level_${level}`) || {}
+      const stars = parseInt(saved.bestStars || saved.stars, 10)
+      if (Number.isFinite(stars)) return Math.max(0, Math.min(3, stars))
+    } catch (e) {
+      // 单关存档坏了只影响这一格的星，不影响整页
+    }
+    return 0
+  }
+
+  /**
+   * 从选关页进入某一关
+   *
+   * 已通关的关可以随便回去补三星（重玩照旧扣入场食物 —— 否则「重玩」变成
+   * 零成本刷奖励的入口，`loadLevel` 里统一扣，这里不重复扣）。
+   * 未解锁的关必须拦下：首页主按钮之外多了一个入口，别让它变成跳关后门。
+   *
+   * @param {number} level
+   */
+  startLevelFromMap(level) {
+    const unlocked = this.getUnlockedLevel()
+    if (level > unlocked) {
+      wx.showToast({ title: `通过第 ${unlocked} 关后解锁`, icon: 'none' })
+      return
+    }
+
+    // 从二级页面进对局：暂停 / 结算 / 失败面板的残留状态必须先清掉
+    this.clearOverlays()
+    this.sceneManager.switchTo('game', { level })
   }
 
   /**
@@ -748,6 +814,8 @@ export default class Main {
     // 商城浮标：余额只有 CoinManager 一个来源
     this.menuScene.onShop = () => this.openShop()
     this.menuScene.getCoinBalance = () => (this.coinManager ? this.coinManager.get() : 0)
+    // 选关：已通关的关可以回去补三星 / 重玩
+    this.menuScene.onOpenLevels = () => this.openLevelMap()
     this.menuScene.setSoundEnabled(this.audioManager.soundEnabled)
     this.sceneManager.register('menu', this.menuScene)
 
@@ -771,13 +839,21 @@ export default class Main {
     }
     this.sceneManager.register('shop', this.shopScene)
 
+    // 选关页：数据只读，出口只有一个 onSelect（走 startLevelFromMap 统一判定解锁）
+    this.levelMapScene = new LevelMapScene(this.sceneManager)
+    this.levelMapScene.getUnlocked = () => this.getUnlockedLevel()
+    this.levelMapScene.getStars = (level) => this.getLevelStars(level)
+    this.levelMapScene.onSelect = (level) => this.startLevelFromMap(level)
+    this.levelMapScene.onClose = () => this.sceneManager.switchTo('menu', { keepAnim: true })
+    this.sceneManager.register('levels', this.levelMapScene)
+
     // 注册成就场景
     this.sceneManager.register('achievement', this.achievementScene)
 
     // 创建暂停和结算场景（覆盖层）
     this.pauseScene = new PauseScene(this.sceneManager)
     this.pauseScene.onResume = () => this.resumeGame()
-    this.pauseScene.onRestart = () => this.restartLevel()
+    this.pauseScene.onRestart = () => this.restartFromPause()
     // 关键：必须走 backToMenu 统一复位 isPaused / gameState，否则主菜单会被输入拦截卡死
     this.pauseScene.onBackToMenu = () => this.backToMenu()
 
@@ -1282,6 +1358,56 @@ export default class Main {
     }
 
     return true
+  }
+
+  /**
+   * 暂停面板里的「重新开始」
+   *
+   * 为什么不能直接复用 restartLevel()：
+   *   restartLevel 有两条「点了什么都不发生」的分支 —— 还没移动过（只弹 toast）、
+   *   弹确认框后玩家点取消。旧实现是面板先 hide() 再调 restartLevel，
+   *   这两条分支都会留下 gameState === 'paused' 且暂停面板不可见的死状态：
+   *   renderGame 不画 HUD、所有触摸分支只认 'playing'，玩家看到的就是整屏卡死。
+   *   所以这里自己管理面板可见性：只有真的开始重开时才收起面板。
+   */
+  restartFromPause() {
+    if (!this.isPaused) return
+
+    if (this.moves === 0) {
+      // 一步都没走，重开等于原地重载。提示后**留在暂停面板**，玩家可以点继续。
+      wx.showToast({ title: '还没移动，无需重玩', icon: 'none' })
+      return
+    }
+
+    const levelData = this.levelManager.getLevel(this.currentLevel)
+    const cost = levelData
+      ? this.foodManager.getLevelCost(levelData.difficulty || 'easy')
+      : 0
+
+    const doRestart = () => {
+      // 先复位暂停态再加载：loadLevel 会重置计时，这里只需把暂停区间并掉
+      this.accumulatePause()
+      this.pauseScene.hide()
+      this.isPaused = false
+      this.gameState = 'playing'
+      this.restartLevel({ confirm: false, force: true })
+    }
+
+    if (cost > 0) {
+      wx.showModal({
+        title: '重新开始',
+        content: `重玩本关会重新消耗 ${cost}🐟，确定吗？`,
+        confirmText: '重玩',
+        cancelText: '取消',
+        success: (res) => {
+          if (!res.confirm) return // 取消：面板还在，继续暂停
+          doRestart()
+        }
+      })
+      return
+    }
+
+    doRestart()
   }
 
   /**
@@ -1812,6 +1938,15 @@ export default class Main {
     const dt = this.lastFrameAt ? Math.min(64, now - this.lastFrameAt) : 16
     this.lastFrameAt = now
 
+    // 自愈：gameState 停在 'paused' 但暂停面板已经不可见 —— 这种状态没有 HUD、
+    // 也没有任何触摸分支接手（只认 'playing'），表现为整屏卡死。
+    // 根因已修（restartFromPause 不再提前 hide 面板），这里留一道兜底：
+    // 以后任何新路径漏了复位，最多卡一帧就被救回对局。
+    if (this.gameState === 'paused' && (!this.isPaused || !this.pauseScene.isVisible)) {
+      this.isPaused = false
+      this.gameState = 'playing'
+    }
+
     // 更新当前场景
     this.sceneManager.update()
 
@@ -2110,7 +2245,7 @@ export default class Main {
     console.log('获得食物奖励:', rewards.details)
     console.log('实际入账:', given)
 
-    // 雪花钱：首通 +2、首通三星 +3，与食物共用 firstClear / firstThreeStar 口径（都是一次性）。
+    // 雪花币：首通 +1、首通三星 +2，与食物共用 firstClear / firstThreeStar 口径（都是一次性）。
     // 重刷同一关不再给 —— 否则老玩家会靠刷第 1 关无限刷钱买空商城。
     let coinGain = 0
     if (firstClear) coinGain += this.coinManager.add(COIN_REWARD.firstClear, '首通')
@@ -2278,10 +2413,10 @@ export default class Main {
   }
 
   /**
-   * 新手任务：累计首通 3 关送 40❄（只发一次）
+   * 新手任务：累计首通 3 关送 60❄（只发一次）
    *
    * 为什么需要这一笔：D1 预算必须够买第一件外观（60❄），否则「收集」这条线
-   * 在建立起来之前就断了。首通 3 关 + 一次三星约 9❄，加上这 40 正好过线。
+   * 在建立起来之前就断了。首通 3 关 + 一次三星约 5❄，加上这 60 正好过线。
    *
    * @returns {number} 实际发放
    */
@@ -2482,7 +2617,7 @@ export default class Main {
     // 所以**新增整屏 UI 必须登记到这里**，否则画面会是一片空白
     // （canvas 已被 clearRect 清过，只剩透明）。
     // 回归里有一条断言用「sceneManager.render 有没有被调到」守住这件事。
-    const uiScenes = ['menu', 'rank', 'achievement', 'checkin', 'shop']
+    const uiScenes = ['menu', 'rank', 'achievement', 'checkin', 'shop', 'levels']
 
     if (uiScenes.includes(currentSceneName)) {
       // 渲染UI场景
@@ -2549,12 +2684,15 @@ export default class Main {
     }
 
     // 渲染HUD
-    if (this.gameState === 'playing' || this.gameState === 'win') {
+    // 'paused' 也要画：暂停遮罩是半透明的，底下的 HUD 本来就该透出来；
+    // 更重要的是「paused 但面板不可见」时不能连 HUD 一起消失（那才是卡死观感）。
+    if (this.gameState === 'playing' || this.gameState === 'win' || this.gameState === 'paused') {
       this.gameHUD.render(this.ctx)
     }
 
     // 渲染食物显示
-    if (this.foodDisplay && (this.gameState === 'playing' || this.gameState === 'win')) {
+    if (this.foodDisplay &&
+      (this.gameState === 'playing' || this.gameState === 'win' || this.gameState === 'paused')) {
       this.foodDisplay.render(this.ctx)
     }
 

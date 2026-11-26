@@ -22,7 +22,7 @@ const LIST_BOTTOM = 88
  *
  * 关系链数据（wx.getFriendCloudStorage）只能在**开放数据域**中读取，
  * 主域不能直接调用，所以这里只负责：
- *   1. 画背景 / 标题 / 返回按钮
+ *   1. 画背景 / 标题 / 右上角 ✕ 关闭按钮
  *   2. 通过 postMessage 通知开放数据域渲染
  *   3. 把开放数据域画布合成到主域（只作为底层，标题与返回按钮在其之上）
  * 排行榜列表本身由 open-data/index.js 绘制。
@@ -79,20 +79,22 @@ export default class RankScene {
 
     // 重建按钮前先清空，避免 resize 后叠出一堆失效按钮
     this.buttons = []
-    this.buttons.push(new Button({
-      x: 18,
-      y: hudPanelY,
-      width: 76,
-      height: 36,
-      text: '返回',
-      fontSize: 15,
-      bgColor: COLORS.lavender,
-      hoverColor: COLORS.lavenderDeep,
-      borderColor: '#7255CC',
+    // 与成就页同一款：右上角珊瑚色圆形 ✕（用户反馈系统里返回/关闭样式不统一）
+    this.closeButton = new Button({
+      x: vp.width - 60,
+      y: hudPanelY + 3,
+      width: 40,
+      height: 40,
+      text: '✕',
+      fontSize: 16,
+      bgColor: COLORS.coral,
+      hoverColor: '#E85F4F',
+      borderColor: '#C94A3C',
       onClick: () => {
         this.sceneManager.switchTo('menu')
       }
-    }))
+    })
+    this.buttons.push(this.closeButton)
 
     // 未授权空态里的「去开启」按钮（只有 authDenied 时才渲染与响应）
     this.authButton = new Button({
@@ -314,7 +316,7 @@ export default class RankScene {
     }
 
     this.renderTitle(ctx)
-    this.buttons[0].render(ctx)
+    this.buttons.forEach(btn => btn.render(ctx))
 
     if (this.authDenied && this.authButton) {
       this.authButton.render(ctx)

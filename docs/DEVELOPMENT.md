@@ -51,13 +51,13 @@ game.js
 | 文件 | 职责 |
 |---|---|
 | `js/ui/scene-manager.js` | 场景注册与切换 |
-| `js/ui/menu-scene.js` | 主菜单：`第N关` 主按钮 + 音效 / 排行榜 / 成就 / 分享 四个次级按钮 |
+| `js/ui/menu-scene.js` | 主菜单：通栏 `第N关` 主按钮 + 选关 / 排行榜 / 成就 / 分享 四个次级按钮；左上角三枚浮标（签到 / 商城 / 音效） |
 | `js/ui/game-hud.js` | 顶部信息面板 + 底部暂停 / 退一步 / 重玩三张卡片 |
 | `js/ui/pause-scene.js` | 继续游戏 / 重新开始 / 返回菜单 |
 | `js/ui/result-scene.js` | 通关结算：丝带标题 + 关卡徽章（共 200 关）+ 状态卡（差几步到三星）+ 奖励 + 下一关 / 重玩 / 返回首页 + 本关解锁的成就 |
 | `js/ui/gameover-scene.js` | 失败结算（重新挑战 / 看广告复活 / 返回菜单） |
 | `js/ui/revive-scene.js` | 复活选择（看视频 / 10 食物 / 放弃重玩） |
-| `js/ui/rank-scene.js` | 好友排行榜（把开放数据域画布贴到主域） |
+| `js/ui/rank-scene.js` | 好友排行榜（把开放数据域画布贴到主域）；右上角珊瑚 ✕ 与成就页同款 |
 | `js/ui/achievement-scene.js` | 成就列表 + 详情弹层（`POPUP` 常量是版式唯一数据源） |
 | `js/ui/achievement-notification.js` | 成就浮层通知，**串行队列**，只渲染队首 |
 | `js/ui/food-display.js` | 食物数量与飘字 |
@@ -79,7 +79,7 @@ game.js
 | `js/utils/skin-manager.js` | 外观目录、拥有/穿戴、**给绘制层的模块级快照**（`getCurrentSkin` 等） |
 | `js/ui/skin-art.js` | 配件 / 托盘纹理 / 背景色卡的绘制，不含状态（叶子模块，谁都能 import） |
 | `js/ui/shop-scene.js` | 外观商城（三个页签 + 2 列商品卡 + 买/穿/卸） |
-| `js/utils/hint-manager.js` | 提示券余量、卡关补偿、`currentHintMove()`（吃运行时盘面）+ `firstHintMove()`（吃关卡初始盘面） |
+| `js/ui/level-map-scene.js` | 选关页：4 列关卡网格 + 纵向滚动 + 每关历史星数（已通关的关可回去补三星）。顶部标题/✕ 用 viewport 原始坐标对齐成就页，网格仍用 `stage()` |
 | `js/utils/hint-manager.js` | 提示券余量、卡关补偿、`currentHintMove()`（吃运行时盘面）+ `firstHintMove()`（吃关卡初始盘面） |
 | `js/utils/ad-manager.js` | 激励视频（未配置广告位时整条链路关闭） |
 | `js/utils/audio-manager.js` | 音频引擎：总线 / 声部池 / 冷却 / BGM 闪避与场景音量 / 前后台挂起恢复（设计见 `docs/AUDIO.md`） |
@@ -209,6 +209,7 @@ game.js
 | 小鱼成长阶段（造型 / 配色 / 体型） | `js/runtime/target.js` → `STAGES` + `drawFins` / `drawBody`（**只能暖色**，回归会查 R>G>B） |
 | 引导气泡停留时长 / 位置 | `js/ui/tutorial-hint.js` → `HOLD_MS` / `BUBBLE_*` |
 | 排行榜排序口径 | `open-data/index.js` → `compareRank()`（level → stars → moves 三级比较） |
+| 好友榜数据字段 | `open-data/index.js` → `normalizeFriend()`：兼容 KVDataList / KVList 与 nickName / nickname（只认 KVList 会让榜单永远空白） |
 | 排行榜分数编码（仅兼容字段） | `js/utils/wechat-service.js` → `computeScore()`（权重 1e9 / 1e5 / 1，改前先看注释里的溢出推导） |
 
 ---

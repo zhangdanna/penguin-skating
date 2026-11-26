@@ -98,6 +98,40 @@ function compareRank(a, b) {
 }
 
 /**
+ * 兼容微信官方两套字段口径（这是好友榜一直空白的根因）
+ *
+ *   API 文档 UserGameData = { nickname, KVDataList: [{ key, value }] }
+ *   关系链指南            = { nickName, data: { level, stars, moves } }
+ *
+ * 旧版只认 `KVList`，在返回 KVDataList 的机型上会把每个好友都解析成 level = 0，
+ * 紧接着被下面的 `filter(item => item.level > 0)` 全部丢掉 —— 于是永远显示
+ * 「还没有好友上榜」，哪怕好友真的玩过并上报了成绩。
+ *
+ * @param {Object} item - getFriendCloudStorage 返回的 UserGameData
+ * @returns {{nickName:string, level:number, moves:number, stars:number}}
+ */
+function normalizeFriend(item) {
+  const list = item.KVDataList || item.KVList
+  const kv = {}
+
+  if (Array.isArray(list)) {
+    list.forEach((entry) => {
+      if (entry && entry.key) kv[entry.key] = entry.value
+    })
+  }
+  if (item.data && typeof item.data === 'object') {
+    Object.keys(item.data).forEach((key) => { kv[key] = item.data[key] })
+  }
+
+  return {
+    nickName: item.nickName || item.nickname || '微信用户',
+    level: parseInt(kv.level, 10) || 0,
+    moves: parseInt(kv.moves, 10) || 0,
+    stars: parseInt(kv.stars, 10) || 0
+  }
+}
+
+/**
  * 加载排行数据
  */
 function loadRankData() {
@@ -109,18 +143,7 @@ function loadRankData() {
     keyList: ['level', 'moves', 'stars'],
     success: (res) => {
       rankList = (res.data || [])
-        .map(item => {
-          const kv = {}
-          if (item.KVList) {
-            item.KVList.forEach(k => { kv[k.key] = k.value })
-          }
-          return {
-            nickName: item.nickname || '微信用户',
-            level: parseInt(kv.level, 10) || 0,
-            moves: parseInt(kv.moves, 10) || 0,
-            stars: parseInt(kv.stars, 10) || 0
-          }
-        })
+        .map(normalizeFriend)
         // 只要玩过的（level > 0），避免 0 分玩家被过滤掉
         .filter(item => item.level > 0)
         .sort(compareRank)
@@ -151,7 +174,10 @@ function renderRankList() {
   clearCanvas()
 
   if (!rankList.length) {
-    drawMessage('还没有好友上榜', '通关后成绩会自动同步，快邀请好友一起挑战')
+    // 好友榜的边界要说清楚：只有「也玩这个游戏」的好友会出现，
+    // 新加的好友 2 小时内微信可能拉不到（官方文档明确写了这个延迟）。
+    // 不写清楚玩家会以为游戏坏了 —— 用户反馈「排行榜一直没有数据」。
+    drawMessage('还没有好友上榜', '只显示同玩好友 · 通关后成绩会自动同步')
     drawSelfRow()
     return
   }

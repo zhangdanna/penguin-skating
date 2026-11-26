@@ -40,11 +40,13 @@ export const CHECKIN_REWARDS = [
   { day: 1, fish: 5 },
   { day: 2, fish: 5, ticket: 1 },
   { day: 3, fish: 6 },
-  { day: 4, fish: 5, coins: 20 },
+  { day: 4, fish: 5, coins: 10 },
   { day: 5, fish: 6 },
   { day: 6, fish: 8 },
-  // 第 7 天 = 满签：食物最贵（5🐟+1🦑=15）+ 一大笔雪花钱 + 首次满签送限定外观
-  { day: 7, fish: 5, squid: 1, coins: 60, skin: 'hat_santa', big: true }
+  // 第 7 天 = 满签：食物最贵（5🐟+1🦑=15）+ 一笔雪花币 + 首次满签送限定外观
+  // 雪花币从 60 降到 40：签到是**每周循环**的产出，是长期最稳定的一条线，
+  // 定得太高会让商城在几周内被买空（玩家反馈「皮肤很快就买齐了」）
+  { day: 7, fish: 5, squid: 1, coins: 40, skin: 'hat_santa', big: true }
 ]
 
 const STORAGE_KEY = 'checkin'

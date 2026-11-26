@@ -25,6 +25,8 @@ export default class MenuScene {
     this.onToggleSound = null
     this.onShare = null
     this.onCheckin = null
+    // 选关页入口（game.js 注入，切到 'levels' 场景）
+    this.onOpenLevels = null
     this.soundEnabled = true
 
     // 签到浮标（左上角）。不占 2×2 按钮区 —— 那 4 个位置已经排满，
@@ -45,6 +47,11 @@ export default class MenuScene {
     this.getCoinBalance = null
     this.shopRect = { x: 10, y: 68, size: 40 }
     this.shopPressed = false
+
+    // 音效浮标：接着排在商城下方同一条竖线（y=126），把 2×2 按钮区的
+    // 左上格让给「选关」。低频开关做成浮标，和签到 / 商城一套视觉语言。
+    this.soundRect = { x: 10, y: 126, size: 40 }
+    this.soundPressed = false
 
     // 动画参数
     this.titleY = 0
@@ -70,7 +77,8 @@ export default class MenuScene {
     this.buttons = []
     const centerX = CENTER_X
 
-    // 主按钮
+    // 主按钮恢复通栏 + 居中；选关进 2×2 按钮区的左上格（原音效位），
+    // 不再挤在旁边 —— 上一版那个 66 宽的窄按钮视觉上很别扭（用户反馈）。
     const mainWidth = 220
     const mainHeight = 62
     const mainX = centerX - mainWidth / 2
@@ -102,14 +110,16 @@ export default class MenuScene {
 
     // C8：登录体系采用"轻量方案"——去掉伪登录入口（无后端 code2session，
     // wx.getUserInfo 也已不返回真实资料）。原「个人中心」位改为纯分享。
+    // 左上格现在是选关：主线只能一路向前，通过之后回不去，
+    // 想补三星 / 重玩旧关的玩家原来完全没有入口（玩家反馈）。
     const subButtons = [
       {
-        text: '音效 开',
+        text: '选关',
         color: COLORS.lavender,
         hover: COLORS.lavenderDeep,
         border: '#7255CC',
         onClick: () => {
-          if (this.onToggleSound) this.onToggleSound()
+          if (this.onOpenLevels) this.onOpenLevels()
         }
       },
       {
@@ -158,20 +168,24 @@ export default class MenuScene {
       }))
     })
 
-    // 音效开关按钮（第 0 个是主按钮，第 1 个是音效）
-    this.soundButton = this.buttons[1]
+    this.levelButton = this.buttons[1]
     this.soundEnabled = true
   }
 
   /**
-   * 刷新音效按钮文案（C8：原「设置」入口只是个 console.log，换成真实可用的开关）
+   * 音效开关状态（浮标上显示「开 / 关」，不再靠按钮文案）
+   * @returns {'开'|'关'}
+   */
+  getSoundLabel() {
+    return this.soundEnabled ? '开' : '关'
+  }
+
+  /**
+   * 切换音效（C8：原「设置」入口只是个 console.log，换成真实可用的开关）
    * @param {boolean} enabled
    */
   setSoundEnabled(enabled) {
     this.soundEnabled = !!enabled
-    if (this.soundButton) {
-      this.soundButton.setText(this.soundEnabled ? '音效 开' : '音效 关')
-    }
   }
 
   /**
@@ -234,6 +248,7 @@ export default class MenuScene {
     this.renderTitle(ctx)
     this.renderCheckinFloat(ctx, time)
     this.renderShopFloat(ctx, time)
+    this.renderSoundFloat(ctx)
     this.renderPenguin(ctx, time)
     this.buttons.forEach(btn => btn.render(ctx))
     this.renderLevelProgress(ctx)
@@ -590,6 +605,61 @@ export default class MenuScene {
   }
 
   /**
+   * 第三枚浮标：音效开关（签到 → 商城 → 音效，同一竖线）
+   *
+   * 从 2×2 按钮区挪出来的原因：选关需要一个格位，而音效是低频开关，
+   * 做成浮标既不挤按钮，也和另外两枚入口保持同一套「糖果徽章」语言。
+   */
+  renderSoundFloat(ctx) {
+    const rect = this.soundRect
+    const cx = rect.x + rect.size / 2
+    const cy = rect.y + rect.size / 2
+    const r = rect.size / 2
+
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.globalAlpha = this.soundPressed ? 0.82 : 1
+    this.drawFloatBadge(ctx, r, '#DCCBFF', '#A78BFA', '#F0E9FF')
+
+    // 喇叭矢量图（开关状态靠「声波 / 斜杠」区分，不用 emoji）
+    ctx.fillStyle = COLORS.lavenderDeep
+    ctx.strokeStyle = COLORS.lavenderDeep
+    ctx.lineWidth = 1.8
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-9, -7)
+    ctx.lineTo(-5, -7)
+    ctx.lineTo(1, -12)
+    ctx.lineTo(1, 2)
+    ctx.lineTo(-5, -3)
+    ctx.lineTo(-9, -3)
+    ctx.closePath()
+    ctx.fill()
+
+    if (this.soundEnabled) {
+      ctx.beginPath()
+      ctx.arc(2, -5, 4.2, -0.95, 0.95)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(2, -5, 7.2, -0.85, 0.85)
+      ctx.stroke()
+    } else {
+      ctx.beginPath()
+      ctx.moveTo(2, -11)
+      ctx.lineTo(9, 1)
+      ctx.stroke()
+    }
+
+    ctx.fillStyle = COLORS.lavenderDeep
+    ctx.font = font(9.5)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(this.getSoundLabel(), 0, 10)
+
+    ctx.restore()
+  }
+
+  /**
    * 读雪花币余额（由 game.js 注入）
    * @returns {number}
    */
@@ -612,6 +682,18 @@ export default class MenuScene {
    */
   hitShop(t) {
     const rect = this.shopRect
+    const cx = rect.x + rect.size / 2
+    const cy = rect.y + rect.size / 2
+    return Math.hypot(t.clientX - cx, t.clientY - cy) <= rect.size / 2 + 6
+  }
+
+  /**
+   * 命中音效浮标（判定半径同样外扩 6px）
+   * @param {{clientX:number, clientY:number}} t - 设计稿坐标
+   * @returns {boolean}
+   */
+  hitSound(t) {
+    const rect = this.soundRect
     const cx = rect.x + rect.size / 2
     const cy = rect.y + rect.size / 2
     return Math.hypot(t.clientX - cx, t.clientY - cy) <= rect.size / 2 + 6
@@ -646,6 +728,12 @@ export default class MenuScene {
     }
     this.shopPressed = false
 
+    if (this.hitSound(t)) {
+      this.soundPressed = true
+      return
+    }
+    this.soundPressed = false
+
     this.buttons.forEach(btn => btn.onTouchStart(t))
   }
 
@@ -672,6 +760,14 @@ export default class MenuScene {
       this.shopPressed = false
       if (this.hitShop(t) && this.onShop) {
         this.onShop()
+      }
+      return
+    }
+
+    if (this.soundPressed) {
+      this.soundPressed = false
+      if (this.hitSound(t) && this.onToggleSound) {
+        this.onToggleSound()
       }
       return
     }

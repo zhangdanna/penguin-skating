@@ -63,7 +63,10 @@ export default class PauseScene {
       hoverColor: COLORS.orangeDeep,
       borderColor: '#C1651F',
       onClick: () => {
-        this.hide()
+        // 绝对不能在这里 hide()：重开要走「确认框」和「还没移动」两条分支，
+        // 玩家取消 / 被拦下时面板必须还在，否则 gameState 卡在 'paused' 而面板
+        // 不可见 —— 没有 HUD、所有输入被拦，整屏死住（玩家反馈的卡死）。
+        // 面板的隐藏时机由 game.js 的 restartFromPause() 决定。
         if (this.onRestart) {
           this.onRestart()
         }

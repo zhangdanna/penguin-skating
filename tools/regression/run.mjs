@@ -437,6 +437,56 @@ game.touchStartHandler({ touches: [{ clientX: mainBtn.x + mainBtn.width / 2, cli
 check('返回菜单后主按钮能收到触摸（不再被 isPaused 吞掉）', mainBtn.isHovered === true, `${mainBtn.isHovered}`)
 mainBtn.isHovered = false
 
+// ---------- 暂停 → 重新开始：不能留下「paused 但没有面板」的死状态 ----------
+// 玩家反馈：还没走过一步时点暂停 → 重开，整屏卡死，没有按钮也不能动。
+// 根因是暂停面板先 hide() 再走 restartLevel()，而 restartLevel 在
+// 「还没移动」和「确认框点取消」两条分支上什么都不做。
+await game.loadLevel(2)
+game.pauseGame()
+check('暂停面板已打开（准备点重开）',
+  game.isPaused === true && game.pauseScene.isVisible === true)
+
+game.pauseScene.onRestart()
+check('未移动时点「重新开始」→ 仍停在暂停面板（不再卡死）',
+  game.gameState === 'paused' && game.isPaused === true && game.pauseScene.isVisible === true,
+  `${game.gameState}/${game.isPaused}/${game.pauseScene.isVisible}`)
+
+// 兜底自愈：任何路径把面板藏了，update 一帧内都要把对局救回来
+game.pauseScene.hide()
+game.update()
+check('paused 但面板不可见 → update 自动恢复 playing（兜底）',
+  game.gameState === 'playing' && game.isPaused === false,
+  `${game.gameState}/${game.isPaused}`)
+
+// 确认框取消 → 面板必须还在
+game.pauseGame()
+game.moves = 3
+const restartModals = []
+const origModalForRestart = wx.showModal
+const origLevelCost = game.foodManager.getLevelCost
+game.foodManager.getLevelCost = () => 2
+wx.showModal = (opts) => { restartModals.push(opts) }
+game.pauseScene.onRestart()
+check('重开先弹确认框（把重新扣的入场费说清楚）',
+  restartModals.length === 1 && /🐟/.test(restartModals[0].content),
+  restartModals[0] && restartModals[0].content)
+restartModals[0].success({ confirm: false })
+check('确认框点取消 → 留在暂停面板，可以继续游戏',
+  game.gameState === 'paused' && game.isPaused === true && game.pauseScene.isVisible === true,
+  `${game.gameState}/${game.isPaused}/${game.pauseScene.isVisible}`)
+
+// 确认 → 真的重开（教程关 0 费，不走确认框）
+game.foodManager.getLevelCost = origLevelCost
+game.moves = 3
+game.pauseScene.onRestart()
+await new Promise(resolve => setTimeout(resolve, 20))
+check('确认重开：步数归零、面板收起、gameState = playing',
+  game.moves === 0 && game.isPaused === false && game.pauseScene.isVisible === false &&
+  game.gameState === 'playing',
+  `moves=${game.moves}/${game.gameState}/paused=${game.isPaused}/visible=${game.pauseScene.isVisible}`)
+wx.showModal = origModalForRestart
+game.clearOverlays()
+
 console.log('\n[8] 游戏结束页 / 复活页的广告入口（A2）')
 let crash = null
 try {
@@ -1168,14 +1218,21 @@ check('wechat-service 不再提供 login()', typeof WechatService.prototype.logi
 check('wechat-service 不再提供 getUserInfo()', typeof WechatService.prototype.getUserInfo === 'undefined')
 check('主菜单不再注册 login 场景', !game.sceneManager.scenes || !game.sceneManager.scenes.login)
 
+// 音效改成左上角第三枚浮标后，不再靠 2×2 按钮的文案表达状态 —— 读浮标自己的标签
 game.menuScene.setSoundEnabled(false)
-check('音效关闭后按钮文案变为「音效 关」',
-  game.menuScene.soundButton && game.menuScene.soundButton.text === '音效 关',
-  game.menuScene.soundButton && game.menuScene.soundButton.text)
+check('音效关闭后浮标写「关」',
+  game.menuScene.soundEnabled === false && game.menuScene.getSoundLabel() === '关',
+  game.menuScene.getSoundLabel())
 game.menuScene.setSoundEnabled(true)
-check('音效开启后按钮文案变为「音效 开」',
-  game.menuScene.soundButton && game.menuScene.soundButton.text === '音效 开',
-  game.menuScene.soundButton && game.menuScene.soundButton.text)
+check('音效开启后浮标写「开」',
+  game.menuScene.soundEnabled === true && game.menuScene.getSoundLabel() === '开',
+  game.menuScene.getSoundLabel())
+check('音效浮标排在商城正下方同一竖线（让出 2×2 左上格给选关）',
+  game.menuScene.soundRect.x === game.menuScene.shopRect.x &&
+  game.menuScene.soundRect.y > game.menuScene.shopRect.y + game.menuScene.shopRect.size &&
+  game.menuScene.levelButton === game.menuScene.buttons[1] &&
+  game.menuScene.levelButton.text === '选关',
+  JSON.stringify(game.menuScene.soundRect))
 check('主菜单挂载了分享入口（原「个人中心」位）',
   typeof game.menuScene.onShare === 'function')
 
@@ -2303,6 +2360,15 @@ console.log('\n[29] 排行榜：授权门禁 / 排序口径 / 自己的成绩')
 const WechatServiceClass = (await loadModule(path.join(ROOT, 'js/utils/wechat-service.js'))).namespace.default
 const RankSceneClass = (await loadModule(path.join(ROOT, 'js/ui/rank-scene.js'))).namespace.default
 
+// 排行榜关闭按钮与成就页统一（右上角珊瑚 ✕，不再用「返回」文字按钮）
+check('排行榜关闭按钮与成就页同款',
+  !!game.rankScene.closeButton && !!game.achievementScene.closeButton &&
+  game.rankScene.closeButton.text === game.achievementScene.closeButton.text &&
+  game.rankScene.closeButton.bgColor === game.achievementScene.closeButton.bgColor &&
+  game.rankScene.closeButton.hoverColor === game.achievementScene.closeButton.hoverColor &&
+  game.rankScene.closeButton.borderColor === game.achievementScene.closeButton.borderColor,
+  `${game.rankScene.closeButton && game.rankScene.closeButton.text}`)
+
 // 旧编码 level*10000 + stars*100 在星数超过 100 后串位：
 // 第 99 关 297 星会压过第 100 关 3 星。星数上限是 3×关卡，权重必须差两个量级。
 const scoreLowLevel = WechatServiceClass.computeScore({ level: 99, stars: 297, moves: 1 })
@@ -2714,17 +2780,20 @@ const fakeSkins = {
 }
 const ciWallet = new CheckinManagerClass(foodMgr, fakeCoins, fakeSkins)
 
-// 第 4 天带雪花钱
+// 第 4 天带雪花币（数量直接读表：调数值只改 checkin-manager，别在这里抄一份）
+const d4Reward = CHECKIN_REWARDS[3]
+const d7Reward = CHECKIN_REWARDS[6]
 foodMgr.food = { fish: 0, shrimp: 0, squid: 0, goldfish: 0 }
 foodMgr.dailyGiftDate = ''
 ciWallet.record = { lastDate: dayShift(-1), day: 3, totalDays: 3 }
 const day4Claim = ciWallet.claim()
-check('第 4 天按表发 5🐟 + 20❄',
-  day4Claim.claimed && day4Claim.fish === 5 && day4Claim.coins === 20 && fakeCoins.total === 20,
+check(`第 4 天按表发 5🐟 + ${d4Reward.coins}❄`,
+  day4Claim.claimed && day4Claim.fish === d4Reward.fish &&
+  day4Claim.coins === d4Reward.coins && fakeCoins.total === d4Reward.coins,
   JSON.stringify({ fish: day4Claim.fish, coins: day4Claim.coins }))
 check('第 4 天不再发虾（虾改到成就）', !day4Claim.shrimp, `${day4Claim.shrimp}`)
 
-// 第 7 天（满签）：发鱿鱼 + 60❄ + 首次送限定外观
+// 第 7 天（满签）：发鱿鱼 + 表里的雪花币 + 首次送限定外观
 foodMgr.food = { fish: 0, shrimp: 0, squid: 0, goldfish: 0 }
 foodMgr.dailyGiftDate = ''
 ciWallet.record = { lastDate: dayShift(-1), day: 6, totalDays: 6 }
@@ -2732,7 +2801,9 @@ const day7Claim = ciWallet.claim()
 check('第 7 天按表发 5🐟 + 1🦑',
   day7Claim.claimed && day7Claim.day === 7 && day7Claim.fish === 5 && day7Claim.squid === 1,
   JSON.stringify({ day: day7Claim.day, fish: day7Claim.fish, squid: day7Claim.squid }))
-check('第 7 天再发 60❄', day7Claim.coins === 60 && fakeCoins.total === 80, `${day7Claim.coins}/${fakeCoins.total}`)
+check(`第 7 天再发 ${d7Reward.coins}❄`,
+  day7Claim.coins === d7Reward.coins && fakeCoins.total === d4Reward.coins + d7Reward.coins,
+  `${day7Claim.coins}/${fakeCoins.total}`)
 check('第 7 天首次满签送圣诞帽', day7Claim.skin === 'hat_santa' && fakeSkins.owns('hat_santa'))
 check('第 7 天不额外发虾', !day7Claim.shrimp, `${day7Claim.shrimp}`)
 
@@ -2740,8 +2811,8 @@ check('第 7 天不额外发虾', !day7Claim.shrimp, `${day7Claim.shrimp}`)
 foodMgr.dailyGiftDate = ''
 ciWallet.record = { lastDate: dayShift(-1), day: 6, totalDays: 13 }
 const day14Claim = ciWallet.claim()
-check('第二周满签：外观不重复发，雪花钱照发',
-  day14Claim.claimed && day14Claim.skin === null && day14Claim.coins === 60,
+check('第二周满签：外观不重复发，雪花币照发',
+  day14Claim.claimed && day14Claim.skin === null && day14Claim.coins === d7Reward.coins,
   JSON.stringify({ skin: day14Claim.skin, coins: day14Claim.coins }))
 check('getPendingSkin：已拥有时不再提示送外观',
   ciWallet.getPendingSkin() === null, `${ciWallet.getPendingSkin()}`)
@@ -2858,6 +2929,16 @@ check('对比数据在存档被覆盖之前读取（否则「上次」永远等�
 
 // 排行榜位置条：只在开放数据域里算，主域不碰好友数据
 const rankSrc = fs.readFileSync(path.join(ROOT, 'open-data/index.js'), 'utf8')
+// 好友榜一直空白的根因：官方 UserGameData 给的是 KVDataList，旧代码只读 KVList，
+// 解析出的 level 全是 0，紧接着被 filter(level > 0) 全丢光。
+check('好友数据兼容官方 KVDataList 与旧 KVList 两种字段',
+  /item\.KVDataList \|\| item\.KVList/.test(rankSrc))
+check('好友昵称兼容 nickName / nickname 两种写法',
+  /item\.nickName \|\| item\.nickname/.test(rankSrc))
+check('也兼容关系链指南里的 data 对象口径',
+  /item\.data && typeof item\.data === 'object'/.test(rankSrc))
+check('空态说明「只显示同玩好友」，不让玩家以为游戏坏了',
+  /只显示同玩好友/.test(rankSrc))
 check('排行榜位置条用的是已有好友数据（不新增接口）',
   /drawPositionBar/.test(rankSrc) && /selfRankAmongFriends\(\)/.test(rankSrc))
 check('位置条写人话（超过 N 位好友 / 共 M 位）',
@@ -2900,11 +2981,11 @@ check('扣款：余额不足返回 false 且不动余额',
   wallet.spend(60) === false && wallet.get() === 50, `${wallet.get()}`)
 check('扣款：余额足够时扣干净', wallet.spend(50) === true && wallet.get() === 0)
 
-check('产出表：首通 2 / 首三星 3 / 成就 20 / 新手 60',
-  COIN_REWARD.firstClear === 2 && COIN_REWARD.firstThreeStar === 3 &&
-  COIN_REWARD.achievement === 20 && COIN_REWARD.starter === 60,
+check('产出表：首通 1 / 首三星 2 / 成就 10 / 新手 60',
+  COIN_REWARD.firstClear === 1 && COIN_REWARD.firstThreeStar === 2 &&
+  COIN_REWARD.achievement === 10 && COIN_REWARD.starter === 60,
   JSON.stringify(COIN_REWARD))
-check('D1 预算够买最便宜的一件（新手礼 60 + 首通 3×2 ≥ 60，且不必打三星）',
+check('D1 预算够买最便宜的一件（新手礼 60 + 首通 3×1 ≥ 60，且不必打三星）',
   COIN_REWARD.starter + COIN_REWARD.firstClear * 3 >= 60)
 
 const skinMod = (await loadModule(path.join(ROOT, 'js/utils/skin-manager.js'))).namespace
@@ -2919,6 +3000,18 @@ check('限定商品没有价格（商城不可购买）',
   SKIN_ITEMS.filter(i => i.limited).every(i => !i.price))
 check('三个页签都有商品（不会点开是空的）',
   SKIN_CATEGORIES.every(c => SKIN_ITEMS.some(i => i.category === c)))
+
+// 收集线的长度必须长于主线前 60 关：玩家反馈「雪花币太容易获得，皮肤很快就买齐了」。
+// 这里用最保守的口径（只算首通 + 首通三星，不含成就 / 签到 / 新手礼）兜住：
+// 全三星打通 60 关也买不齐全部外观。
+const purchasableItems = SKIN_ITEMS.filter(i => !i.limited)
+const catalogTotal = purchasableItems.reduce((sum, i) => sum + i.price, 0)
+const coinsAt60 = (COIN_REWARD.firstClear + COIN_REWARD.firstThreeStar) * 60
+check('收集线长于前 60 关（全三星通 60 关也买不齐全部外观）',
+  coinsAt60 < catalogTotal, `${coinsAt60} vs ${catalogTotal}`)
+check('最便宜的一件 = 新手礼的 60（D1 必须能买下第一件）',
+  Math.min(...purchasableItems.map(i => i.price)) === COIN_REWARD.starter,
+  `${Math.min(...purchasableItems.map(i => i.price))}`)
 
 // 展台皮肤必须暖色（R > G > B 且 R-B 有差距），否则会被读成地板 / 冰块
 const rgb = (hex) => {
@@ -2994,6 +3087,30 @@ check('背景缓存 key 会变（换了水色不换 key 就永远是旧图）',
     fs.readFileSync(path.join(ROOT, 'js/ui/theme.js'), 'utf8')) &&
   /ocean@\$\{width\}x\$\{height\}#\$\{bgKey\}/.test(
     fs.readFileSync(path.join(ROOT, 'js/ui/theme.js'), 'utf8')))
+
+// ---- 存档自愈：已购买的外观不能「失效」 ----
+// 只可能是两次 setStorageSync 之间被打断（owned 写失败 / 老存档迁移）。
+// 旧实现会把 equipped 里「不在 owned」的项静默丢掉，玩家看到的就是「我买的东西没了」。
+{
+  const origOwned = wx.getStorageSync('ownedSkins')
+  const origEquipped = wx.getStorageSync('equippedSkin')
+  wx.setStorageSync('ownedSkins', [])
+  wx.setStorageSync('equippedSkin', { penguin: 'hat_winter', stage: null, bg: null })
+  const healed = new SkinManagerClass(wallet2)
+  check('穿戴记录在、owned 丢了 → 自动补回（已购买的外观不会失效）',
+    healed.owns('hat_winter') === true && healed.isEquipped('hat_winter') === true,
+    JSON.stringify(healed.owned))
+  check('补回后立刻回写存档',
+    (wx.getStorageSync('ownedSkins') || []).indexOf('hat_winter') >= 0,
+    JSON.stringify(wx.getStorageSync('ownedSkins')))
+  check('补回后绘制层快照生效（不用重进游戏）',
+    skinMod.getEquippedAccessoryId() === 'hat_winter', `${skinMod.getEquippedAccessoryId()}`)
+
+  // 还原存档与快照，后面的商城用例继续用原实例
+  wx.setStorageSync('ownedSkins', origOwned)
+  wx.setStorageSync('equippedSkin', origEquipped)
+  skins.syncCurrent()
+}
 
 // ---- 商城场景 ----
 const ShopSceneClass = (await loadModule(path.join(ROOT, 'js/ui/shop-scene.js'))).namespace.default
@@ -3272,6 +3389,143 @@ game.hintUsed = false
 
 hints.reset()
 overScene.setHintState(0)
+
+// ---------- P2：选关页（已通关的关卡可以回去补三星） ----------
+console.log('\n[33] P2 选关页 / 已通关卡可重玩')
+
+check('选关场景已注册', !!game.levelMapScene &&
+  typeof game.levelMapScene.render === 'function')
+
+const mapProgressBackup = wx.getStorageSync('gameProgress')
+const mapLevel1Backup = wx.getStorageSync('level_1')
+const mapLevel2Backup = wx.getStorageSync('level_2')
+wx.setStorageSync('gameProgress', { unlockedLevel: 5, currentLevel: 5 })
+wx.setStorageSync('level_1', { stars: 3, bestStars: 3, moves: 3, bestMoves: 3 })
+wx.setStorageSync('level_2', { stars: 1, bestStars: 1, moves: 9, bestMoves: 9 })
+
+check('getUnlockedLevel 读存档（首页「下一关」同一口径）',
+  game.getUnlockedLevel() === 5, `${game.getUnlockedLevel()}`)
+check('getLevelStars 读历史最高星',
+  game.getLevelStars(1) === 3 && game.getLevelStars(2) === 1 && game.getLevelStars(4) === 0,
+  `${game.getLevelStars(1)}/${game.getLevelStars(2)}/${game.getLevelStars(4)}`)
+
+game.openLevelMap()
+check('首页「选关」切到选关页',
+  game.sceneManager.getCurrentSceneName() === 'levels',
+  game.sceneManager.getCurrentSceneName())
+
+const levelMap = game.levelMapScene
+levelMap.onEnter()
+check('选关页覆盖全部主线关卡',
+  levelMap.stars.length === levelMap.totalLevels && levelMap.totalLevels === 200,
+  `${levelMap.stars.length}/${levelMap.totalLevels}`)
+check('已通关的关带着星数（补三星的目标一眼可见）',
+  levelMap.stars[0] === 3 && levelMap.stars[1] === 1)
+check('顶部进度写清「已通关 / 三星 / 总数」',
+  /已通关 4 关/.test(levelMap.getSummaryText()) && /三星 1 关/.test(levelMap.getSummaryText()),
+  levelMap.getSummaryText())
+
+let mapRenderOk = true
+try {
+  game.render()
+} catch (e) {
+  mapRenderOk = false
+  console.log('    选关页渲染异常:', e.message)
+}
+check('选关页整屏渲染不抛错', mapRenderOk)
+
+// 关闭按钮与成就页同款（右上珊瑚 ✕），不再用 ‹ 返回箭头
+const achClose = game.achievementScene.closeButton
+check('选关页关闭按钮与成就页完全同款',
+  !!levelMap.closeButton && !!achClose &&
+  levelMap.closeButton.text === achClose.text &&
+  levelMap.closeButton.bgColor === achClose.bgColor &&
+  levelMap.closeButton.hoverColor === achClose.hoverColor &&
+  levelMap.closeButton.borderColor === achClose.borderColor &&
+  levelMap.closeButton.width === achClose.width &&
+  levelMap.closeButton.height === achClose.height,
+  `${levelMap.closeButton && levelMap.closeButton.text}`)
+
+// 选关页标题此前写死在 stage() 设计坐标 y=18，比成就页/排行榜页的
+// computeBoardLayout(vp).hudPanelY 低；高屏上差距还会被放大。
+const achTitle = game.achievementScene.titlePanel
+const mapRankTitle = game.rankScene.titlePanel
+check('选关标题与成就页同高、同纵向基准',
+  levelMap.titlePanel.y === achTitle.y &&
+  levelMap.titlePanel.height === achTitle.height,
+  `${levelMap.titlePanel.y}/${achTitle.y} · ${levelMap.titlePanel.height}/${achTitle.height}`)
+check('三个二级页标题共用 hudPanelY（选关 / 排行榜 / 成就）',
+  levelMap.titlePanel.y === mapRankTitle.y && mapRankTitle.y === achTitle.y,
+  `${levelMap.titlePanel.y}/${mapRankTitle.y}/${achTitle.y}`)
+check('选关关闭按钮与成就页同一水平线',
+  levelMap.closeButton.y === achClose.y,
+  `${levelMap.closeButton.y}/${achClose.y}`)
+
+const levelMapSrc = fs.readFileSync(path.join(ROOT, 'js/ui/level-map-scene.js'), 'utf8')
+check('选关顶部走原始坐标：renderHeader 在 stage.apply 之前、关闭按钮触摸不 unproject',
+  levelMapSrc.indexOf('this.renderHeader(ctx)') < levelMapSrc.indexOf('s.apply(ctx)') &&
+  /this\.closeButton\.onTouchStart\(touch\)/.test(levelMapSrc) &&
+  /this\.closeButton\.onTouchEnd\(touch\)/.test(levelMapSrc))
+
+const closeTap = {
+  clientX: levelMap.closeButton.x + levelMap.closeButton.width / 2,
+  clientY: levelMap.closeButton.y + levelMap.closeButton.height / 2
+}
+check('✕ 按在原始坐标上会被选关页接住', levelMap.onTouchStart(closeTap) === true)
+levelMap.onTouchEnd(closeTap)
+check('点 ✕ 回到首页', game.sceneManager.getCurrentSceneName() === 'menu',
+  game.sceneManager.getCurrentSceneName())
+game.openLevelMap()
+levelMap.onEnter()
+
+const firstCell = levelMap.cells.find(c => c.level === 1)
+check('关卡格登记了命中区域', !!firstCell, `${levelMap.cells.length}`)
+check('命中测试能取到第 1 关',
+  !!levelMap.getCellAt(firstCell.x + firstCell.width / 2, firstCell.y + firstCell.height / 2))
+
+// 滚动：内容比可视区高，拖动会滚且夹在 [0, maxScroll]
+check('关卡太多时可以滚动', levelMap.maxScroll > 0, `${levelMap.maxScroll}`)
+levelMap.scrollY = 0
+levelMap.onTouchStart({ clientX: 100, clientY: 300 })
+levelMap.onTouchMove({ clientX: 100, clientY: 200 })
+check('向上拖动 → 内容上移', levelMap.scrollY === 100, `${levelMap.scrollY}`)
+levelMap.onTouchMove({ clientX: 100, clientY: -100000 })
+check('滚动夹在最大值', levelMap.scrollY === levelMap.maxScroll, `${levelMap.scrollY}`)
+levelMap.onTouchMove({ clientX: 100, clientY: 100000 })
+check('滚动不会出现负数', levelMap.scrollY === 0, `${levelMap.scrollY}`)
+
+// 未解锁的关必须拦下（多一个入口不能变成跳关后门）
+const levelBeforeLockedTap = game.currentLevel
+game.startLevelFromMap(9)
+check('未解锁的关点不进去',
+  game.sceneManager.getCurrentSceneName() === 'levels' &&
+  game.currentLevel === levelBeforeLockedTap,
+  `${game.sceneManager.getCurrentSceneName()}/${game.currentLevel}`)
+
+// 已通关的关可以直接回去重玩 —— 但入场费照扣，和「重玩」一致：
+// 白送重玩会让「重刷同一关拿首通/三星奖励」变成零成本刷奖励的漏洞。
+const origMapLevelCost = game.foodManager.getLevelCost
+game.foodManager.getLevelCost = () => 2
+game.foodManager.addFood('fish', 20)
+const foodBeforeMap = game.foodManager.getTotalFood()
+game.startLevelFromMap(2)
+await new Promise(resolve => setTimeout(resolve, 20))
+check('选关重玩照旧扣入场食物（与「重玩」一致，防零成本刷奖励）',
+  game.foodManager.getTotalFood() === foodBeforeMap - 2,
+  `${foodBeforeMap} → ${game.foodManager.getTotalFood()}`)
+game.foodManager.getLevelCost = origMapLevelCost
+check('点已通关的关能进对局',
+  game.sceneManager.getCurrentSceneName() === 'game' && game.currentLevel === 2,
+  `${game.sceneManager.getCurrentSceneName()}/${game.currentLevel}`)
+check('进关后 gameState = playing 且没有残留暂停',
+  game.gameState === 'playing' && game.isPaused === false,
+  `${game.gameState}/${game.isPaused}`)
+
+// 还原存档
+wx.setStorageSync('gameProgress', mapProgressBackup)
+wx.setStorageSync('level_1', mapLevel1Backup)
+wx.setStorageSync('level_2', mapLevel2Backup)
+game.backToMenu()
 
 console.log(`\n===== 结果：${passed} 通过 / ${failed} 失败 =====`)
 process.exit(failed === 0 ? 0 : 1)

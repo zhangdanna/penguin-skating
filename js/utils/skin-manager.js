@@ -31,8 +31,16 @@ export const SKIN_CATEGORIES = ['penguin', 'stage', 'bg']
 /**
  * 商品目录
  *
- * `price` 是雪花钱价格；`limited` 的只能通过活动/签到获得，商城里显示「满签获得」，
+ * `price` 是雪花币价格；`limited` 的只能通过活动/签到获得，商城里显示「满签获得」，
  * 不可购买 —— 限定品一旦能直接买就不叫限定了。
+ *
+ * 定价口径（P2 重调）：全 7 件合计 840❄。产出侧一周活跃约 60~90❄，
+ * 也就是**一两周添一件**，7 件大约要玩到 120 关以后才收齐。
+ * 第一版是 570❄ 配「首通 +2 / 三星 +3 / 成就 +20」，60 关左右就能买空，
+ * 玩家反馈「皮肤很快就买齐了，收集没意思」—— 收集线必须比主线长。
+ *
+ * 唯一的硬约束：最便宜的一件（60）必须能被「新手礼 60 + 首通 3 关」当天买下，
+ * 否则 D1 拿不到第一件外观，收集循环在建立起来之前就断了。
  */
 export const SKIN_ITEMS = [
   {
@@ -46,14 +54,14 @@ export const SKIN_ITEMS = [
     id: 'glasses_round',
     category: 'penguin',
     name: '圆墨镜',
-    price: 60,
+    price: 80,
     desc: '滑冰也要有型'
   },
   {
     id: 'headphones',
     category: 'penguin',
     name: '耳机',
-    price: 90,
+    price: 150,
     desc: '自带 BGM 的企鹅'
   },
   {
@@ -68,28 +76,28 @@ export const SKIN_ITEMS = [
     id: 'tray_coral',
     category: 'stage',
     name: '珊瑚托盘',
-    price: 90,
+    price: 120,
     desc: '更深的珊瑚色，展台更醒目'
   },
   {
     id: 'tray_shell',
     category: 'stage',
     name: '贝壳托盘',
-    price: 120,
+    price: 200,
     desc: '暖白贝壳纹，冰块落上去更亮'
   },
   {
     id: 'bg_aurora',
     category: 'bg',
     name: '极光海域',
-    price: 60,
+    price: 80,
     desc: '水色换成青绿'
   },
   {
     id: 'bg_deep',
     category: 'bg',
     name: '深海夜',
-    price: 90,
+    price: 150,
     desc: '更深的海水，冰块更亮'
   }
 ]
@@ -219,6 +227,8 @@ export default class SkinManager {
     this.owned = []
     /** @type {{penguin:string|null, stage:string|null, bg:string|null}} */
     this.equipped = { penguin: null, stage: null, bg: null }
+    /** load() 里发现存档不一致时置位，读完统一补写一次 */
+    this.needsHeal = false
 
     this.load()
     this.syncCurrent()
@@ -362,10 +372,23 @@ export default class SkinManager {
       if (equipped && typeof equipped === 'object') {
         SKIN_CATEGORIES.forEach((category) => {
           const id = equipped[category]
-          if (typeof id === 'string' && getSkinItem(id) && this.owns(id)) {
-            this.equipped[category] = id
+          if (typeof id !== 'string' || !getSkinItem(id)) return
+
+          // 自愈：穿着的东西一定买过。出现「穿着但不在 owned 里」只可能是
+          // 两次 setStorageSync 之间被打断（买完写 owned 失败 / 老存档迁移），
+          // 这时必须把它补回 owned，而不是静默丢弃 —— 否则玩家会觉得
+          // 「我花钱买的外观怎么没了」，还得再花一次雪花币。
+          if (this.owned.indexOf(id) < 0) {
+            this.owned.push(id)
+            this.needsHeal = true
           }
+          this.equipped[category] = id
         })
+      }
+
+      if (this.needsHeal) {
+        this.needsHeal = false
+        this.save()
       }
     } catch (e) {
       console.error('加载外观失败:', e)

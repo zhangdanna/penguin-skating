@@ -654,6 +654,14 @@ export default class Main {
   initWechat() {
     this.wechatService = new WechatService()
     this.wechatService.init()
+
+    // 启动就补一次云端上报（本地有通关记录时）。
+    //
+    // 关系链的「玩过」= 托管过数据，不是「打开过游戏」。只在通关时上报的话，
+    // 历史版本因为参数名写错（KVList）一条都没托管成功过，那些「玩过但没重玩」
+    // 的好友永远不会出现在好友榜里。启动补一次，玩家只要打开游戏就自动补登。
+    // setUserCloudStorage 不需要关系链授权，这里也不会弹任何框。
+    this.wechatService.syncLocalRecord()
   }
 
   /**

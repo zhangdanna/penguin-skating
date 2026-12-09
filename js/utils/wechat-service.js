@@ -357,6 +357,30 @@ export default class WechatService {
   }
 
   /**
+   * 示例榜（幽灵对手）的随机种子
+   *
+   * 开放数据域没有本地存储能力，示例昵称的随机种子只能由主域生成后传进去。
+   * 要求「一个玩家一个种子、并且长期不变」：
+   *   - 每次进来看到同一批昵称，不会「刷新一次换一批人」（一眼假）
+   *   - 不同玩家之间不重样，不会出现「我和朋友看到同一张假榜」
+   *
+   * @returns {number}
+   */
+  getRankSeed() {
+    try {
+      const saved = parseInt(wx.getStorageSync('rankSeed'), 10)
+      if (saved > 0) return saved
+
+      const seed = Math.floor(Math.random() * 1e9) + 1
+      wx.setStorageSync('rankSeed', seed)
+      return seed
+    } catch (e) {
+      // 存储不可用时退回固定种子：榜单会变成同一批昵称，但至少是稳定的
+      return 1
+    }
+  }
+
+  /**
    * 综合分：关卡优先，其次总星数，最后步数越少越高
    *
    * 排序口径见 `open-data/index.js`（好友榜按 level → stars → moves 三级排），
@@ -418,8 +442,16 @@ export default class WechatService {
 
     const score = WechatService.computeScore(next)
 
+    // 参数名必须是 `KVDataList`（官方文档：Array.<KVData>，必填）。
+    //
+    // 旧代码写成 `KVList` —— 微信不会报错，只会认为「没有要写的数据」，
+    // 调用返回 success 但一条都没托管。后果是致命的：
+    //   关系链指南写明「只有被托管过数据的用户，才会被视为『玩过』该小游戏，
+    //   才会出现在 getFriendCloudStorage 返回的对象数组中」。
+    //   所以哪怕十个好友真的玩过，云端也一条记录都没有 → 好友榜永远空白，
+    //   自己的成绩也只能靠主域本地算出来画在底部。
     wx.setUserCloudStorage({
-      KVList: [
+      KVDataList: [
         { key: 'level', value: String(next.level) },
         { key: 'stars', value: String(next.stars) },
         { key: 'moves', value: String(next.moves) },

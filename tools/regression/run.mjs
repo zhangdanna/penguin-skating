@@ -1804,8 +1804,18 @@ check('game.js 的裸 canvas 读写仅限 resize / ratio',
   gameBareCanvas <= 5, `实际 ${gameBareCanvas} 处`)
 
 const openDataSrc = fs.readFileSync(path.join(ROOT, 'open-data/index.js'), 'utf8')
-check('开放数据域共享画布同样按 dpr 放大',
-  /pixelRatio/.test(openDataSrc) && /ctx\.scale\(dpr,\s*dpr\)/.test(openDataSrc))
+// 真机上出过「排行榜整体放大 2 倍、右边被裁掉」：开放数据域按自己的
+// getSystemInfoSync().pixelRatio 定画布尺寸，和主域算出来的 dpr 不一致。
+// 现在尺寸与缩放一律以主域下发的 view 为准，并按实际像素尺寸反推缩放比。
+check('共享画布尺寸以主域下发的 view 为准（不信本域的 pixelRatio）',
+  /setupCanvas\(data\.view\.width, data\.view\.height, data\.view\.dpr\)/.test(openDataSrc) &&
+  !/sharedCanvas\.width = Math\.round\(screenWidth/.test(openDataSrc))
+check('共享画布缩放按实际像素反推（平台忽略赋值时也不会画歪）',
+  /const scaleX = \(sharedCanvas\.width \|\| wantWidth\) \/ logicalWidth/.test(openDataSrc) &&
+  /ctx\.setTransform\(scaleX, 0, 0, scaleY, 0, 0\)/.test(openDataSrc))
+check('主域把 viewport 的逻辑尺寸与 dpr 一并下发',
+  /view: \{ width: vp\.width, height: vp\.height, dpr: vp\.dpr \}/.test(
+    fs.readFileSync(path.join(ROOT, 'js/ui/rank-scene.js'), 'utf8')))
 
 // ---------- F 批次：奖励瘦身 / 成就门槛 / 退一步 / 底部按钮 ----------
 console.log('\n[22] 奖励与成就重做（F1 / F2）')
@@ -2929,6 +2939,7 @@ check('对比数据在存档被覆盖之前读取（否则「上次」永远等�
 
 // 排行榜位置条：只在开放数据域里算，主域不碰好友数据
 const rankSrc = fs.readFileSync(path.join(ROOT, 'open-data/index.js'), 'utf8')
+const rankSceneSrcForRank = fs.readFileSync(path.join(ROOT, 'js/ui/rank-scene.js'), 'utf8')
 // 好友榜一直空白的根因：官方 UserGameData 给的是 KVDataList，旧代码只读 KVList，
 // 解析出的 level 全是 0，紧接着被 filter(level > 0) 全丢光。
 check('好友数据兼容官方 KVDataList 与旧 KVList 两种字段',
@@ -2937,18 +2948,179 @@ check('好友昵称兼容 nickName / nickname 两种写法',
   /item\.nickName \|\| item\.nickname/.test(rankSrc))
 check('也兼容关系链指南里的 data 对象口径',
   /item\.data && typeof item\.data === 'object'/.test(rankSrc))
-check('空态说明「只显示同玩好友」，不让玩家以为游戏坏了',
-  /只显示同玩好友/.test(rankSrc))
+check('真实好友全部展示，不按一屏行数截断（榜单靠滚动看全）',
+  /const rows = realFriends\.slice\(\)/.test(rankSrc) &&
+  !/realFriends\.slice\(0,/.test(rankSrc))
+check('排行榜可滚动：矩形裁剪 + scrollY 偏移',
+  /ctx\.clip\(\)/.test(rankSrc) &&
+  /rowsTop \+ i \* ROW_HEIGHT - scrollY/.test(rankSrc) &&
+  /const start = Math\.max\(0, Math\.floor\(scrollY \/ ROW_HEIGHT\)/.test(rankSrc))
+check('开放数据域自己收不到触摸：滚动坐标由主域转发',
+  /type: 'RANK_TOUCH'/.test(rankSceneSrcForRank) &&
+  /postListTouch\('move', touch\)/.test(rankSceneSrcForRank) &&
+  /function handleRankTouch/.test(rankSrc))
+check('拖动只改 scrollY 并夹在 [0, maxScroll]',
+  /Math\.max\(0, Math\.min\(maxScroll, dragOrigin\.scroll \+ \(dragOrigin\.y - msg\.y\)\)\)/.test(rankSrc))
+check('内容超出一屏才画滚动条',
+  /if \(maxScroll <= 0\) return/.test(rankSrc) && /function drawScrollBar/.test(rankSrc))
+// 停在半行上会在表头下面挂一条没有文字的白边，看着像画错了
+check('松手后滚动对齐整行，列表高度也取整行',
+  /Math\.round\(scrollY \/ ROW_HEIGHT\) \* ROW_HEIGHT/.test(rankSrc) &&
+  /Math\.min\(rowCount \* ROW_HEIGHT, contentHeight\)/.test(rankSrc))
 check('排行榜位置条用的是已有好友数据（不新增接口）',
-  /drawPositionBar/.test(rankSrc) && /selfRankAmongFriends\(\)/.test(rankSrc))
-check('位置条写人话（超过 N 位好友 / 共 M 位）',
-  /你超过了 \$\{beaten\} 位好友（共 \$\{total\} 位）/.test(rankSrc), '文案没落到代码里')
-check('没有好友数据时不画空条', /if \(!selfRecord \|\| !selfRecord\.level \|\| !rankList\.length\) return layout\.y/.test(rankSrc))
-// 差一位就会把「超过 9 位」写成「超过 8 位」：名次 4 / 共 12 人 → 身后有 9 个
-check('「超过 N 位」按 total - rank + 1 算',
-  /const beaten = Math\.max\(0, total - rank \+ 1\)/.test(rankSrc))
-check('位置条占用行数已从 maxRows 里扣掉',
-  /layout\.y \+ layout\.height - listTop - HEADER_HEIGHT/.test(rankSrc))
+  /drawPositionBar/.test(rankSrc) && /computeSelfRank\(\)/.test(rankSrc))
+check('位置条写人话（排第 N 名 / 超过 M 位）',
+  /你排第 \$\{rank\} 名 · 超过了 \$\{beaten\} 位好友/.test(rankSrc), '文案没落到代码里')
+// 一个都没超过时写「超过了 0 位好友」像嘲讽；写「共 N 位」又和名次 N+1 打架
+check('一个都没超过时不写「超过了 0 位」',
+  /你排第 \$\{rank\} 名 · 还没超过好友/.test(rankSrc))
+check('没有好友数据时不画空条', /if \(!selfRecord \|\| !selfRecord\.level\) return layout\.y/.test(rankSrc))
+// 自己在列表里，所以「被我超过的」= 总人数 - 我的名次（不是 -rank+1）
+check('「超过 N 位」按 total - rank 算',
+  /const beaten = Math\.max\(0, total - rank\)/.test(rankSrc))
+check('名次与「共 N 位」按整张榜算（列表顺序与底部名次同一口径）',
+  /const total = rankList\.length/.test(rankSrc) &&
+  /rankList\.forEach\(\(item\) => \{\r?\n\s+if \(compareRank\(item, selfRecord\) < 0\) better\+\+/.test(rankSrc))
+
+// 好友榜空白的**真正**根因在写侧：官方参数名是 KVDataList，写成 KVList 时
+// 微信不报错、只当作「没有要写的数据」，一条都不托管。而关系链指南写明
+// 「只有被托管过数据的用户才算玩过」，所以好友永远拉不到人。
+const wechatSrcForRank = fs.readFileSync(path.join(ROOT, 'js/utils/wechat-service.js'), 'utf8')
+check('上报写入用官方参数名 KVDataList（写 KVList 会被静默忽略）',
+  /KVDataList:\s*\[/.test(wechatSrcForRank) && !/KVList:\s*\[/.test(wechatSrcForRank),
+  'setUserCloudStorage 的参数名写错了，云端一条都不会落库')
+
+check('启动时补一次云端上报（历史玩过但没托管成功的好友能自动补登）',
+  /this\.wechatService\.syncLocalRecord\(\)/.test(
+    fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8')))
+
+check('进榜补发 SHOW_RANK（开放数据域首帧丢消息会表现为整页空白）',
+  /scheduleRankRetry/.test(rankSceneSrcForRank) && /clearRankTimers/.test(rankSceneSrcForRank))
+
+// ---------- 版式：表头 / 行 / 自己那行 ----------
+//
+// 玩家反馈：文案糊、表头又窄字又小、行也窄、看不出哪行是自己；
+// 第二轮又指出「表头比行矮」和「自己那行太跳」。这里锁住：
+//   步数列去掉、表头与行同宽但更高、字号只用整数、长昵称必须省略、自己那行只做轻提示。
+
+check('步数列已去掉（表头与行都不再画步数）',
+  !/fillText\('步数'/.test(rankSrc) && !/cols\.moves/.test(rankSrc) &&
+  !/String\(item\.moves\)/.test(rankSrc))
+check('表头与行同宽（都取 layout 整宽，没有内缩）',
+  !/ROW_INSET/.test(rankSrc) &&
+  /roundRect\(layout\.x, y, layout\.width, HEADER_HEIGHT/.test(rankSrc) &&
+  /const left = layout\.x\r?\n\s+const width = layout\.width/.test(rankSrc))
+check('表头比行高（表头 56 > 行卡片 48，反了就成被压扁的一条）',
+  /const HEADER_HEIGHT = 56/.test(rankSrc) &&
+  /const ROW_HEIGHT = 56/.test(rankSrc) &&
+  /const rowHeight = ROW_HEIGHT - 8/.test(rankSrc))
+check('表头 / 行 / 自己那行共用同一份列坐标（否则竖线对不齐）',
+  /function getColumns/.test(rankSrc) &&
+  (rankSrc.match(/getColumns\(\)/g) || []).length >= 3)
+check('字号只用整数（分数字号在部分机型上栅格化发毛）',
+  /size -= 1/.test(rankSrc) && !/\d\.\d+px \$\{STYLE\.font\}/.test(rankSrc))
+// 微信昵称能长到 20+ 字，不截断会直接压到「关卡」列上
+check('长昵称截断并补省略号（…），量宽度用当前字号',
+  /function ellipsis\(text, maxWidth\)/.test(rankSrc) &&
+  /measureText\(result \+ '…'\)/.test(rankSrc) &&
+  /ellipsis\(item\.nickName, cols\.nameMax/.test(rankSrc))
+
+// ---------- 自己就是列表里的一行 ----------
+//
+// 玩家反馈：列表第 5 个是自己的昵称，底部又单独钉了一行「我的成绩 第 4 名」。
+// 实测 getFriendCloudStorage **会把自己也返回**，所以正确的做法是给自己那一行
+// 打标记（浅薄荷底 + 昵称后「我」小胶囊），而不是另起一行。
+
+check('自己在列表里就地打标记（markSelfRow），不另起底部横条',
+  /function markSelfRow/.test(rankSrc) &&
+  /rows\[idx\]\.self = true/.test(rankSrc) &&
+  !/function drawSelfRow/.test(rankSrc))
+check('自己那行和普通行同一套卡片，只换底色 + 「我」小胶囊',
+  /if \(item\.self\) \{/.test(rankSrc) &&
+  /ctx\.fillStyle = 'rgba\(214, 242, 234, 0\.96\)'/.test(rankSrc) &&
+  /drawSelfTag\(cols\.name \+ ctx\.measureText\(name\)\.width \+ 6/.test(rankSrc))
+// 接口没返回自己（老版本 / 授权范围不同）时按同一口径插进列表，仍然是一行普通数据
+check('接口没返回自己时按同一口径插进列表，而不是钉在底部',
+  /rows\.push\(\{\r?\n\s+nickName: '我的成绩'/.test(rankSrc) &&
+  /rows\.sort\(compareRank\)/.test(rankSrc))
+// 名次就是列表下标：不再给自己「让位」，否则会跳过一名（列表第 5 个却显示第 4 名）
+check('名次就是列表下标（不再为底部横条让位）',
+  /const rank = index \+ 1/.test(rankSrc) &&
+  !/index \+ 1 >= selfRankInBoard/.test(rankSrc))
+
+// ---------- 榜里必须有「我」 ----------
+//
+// 玩家反馈「榜上没有我」的根因：主域传的 self 来自**本地存档**，
+// 清过缓存 / 换设备 / 刚装预览包时是空的（level 0），
+// 于是位置条和「我的成绩」整行都被 `!selfRecord.level` 直接跳过。
+// 开放数据域能用 wx.getUserCloudStorage 读到自己的云端托管记录，正好兜这个底。
+
+check('用自己的云端托管记录兜底（getUserCloudStorage 只能在开放数据域调用）',
+  /wx\.getUserCloudStorage\(\{/.test(rankSrc) &&
+  /function loadSelfCloudRecord/.test(rankSrc) &&
+  /cloudSelf = \{/.test(rankSrc))
+check('本地为空时直接用云端记录，否则取两者里更靠前的',
+  /if \(!local \|\| !local\.level\) return cloud \|\| local/.test(rankSrc) &&
+  /return compareRank\(local, cloud\) <= 0 \? local : cloud/.test(rankSrc))
+check('读自己记录有 300ms 兜底，接口异常也不阻塞榜单',
+  /setTimeout\(finish, 300\)/.test(rankSrc) && /let called = false/.test(rankSrc))
+check('重复消息不会把合并后的自己覆盖回空的本地值',
+  /localSelf = data\.self \|\| null/.test(rankSrc) &&
+  /selfRecord = mergeSelfRecord\(\)/.test(rankSrc))
+
+// 表头字号：11~13px 在真机上太小，要和行内数值同档
+const headerBody = (rankSrc.match(/function drawHeader[\s\S]*?\n\}/) || [''])[0]
+check('表头字号 15px（和行内数值同档）',
+  /bold 15px/.test(headerBody), '表头字号又缩回去了')
+
+// ---------- 闪屏：同一次进榜的补发消息不能重新拉数据 ----------
+//
+// 主域为了防首帧丢消息会补发 2 次 SHOW_RANK，授权通过后还会再补一次。
+// 每条都重新拉数据 = 先清画布画「加载中」再画回来，玩家看到的就是「闪一下没了又有了」。
+
+check('同一次进榜的补发只重画，不重新拉数据（闪屏根因）',
+  /if \(hasRendered && session === rankSession\)/.test(rankSrc) &&
+  /rankSession = session/.test(rankSrc))
+check('已有内容时加载不先清屏（否则再次进榜会白一下再出数据）',
+  /if \(!rankList\.length\) \{\r?\n\s+clearCanvas\(\)\r?\n\s+drawMessage\('加载中\.\.\.'\)/.test(rankSrc))
+check('主域每轮进榜换一个 session 标识，重发沿用同一个',
+  /session: this\.rankSession/.test(rankSceneSrcForRank) &&
+  /this\.rankSession = Date\.now\(\)/.test(rankSceneSrcForRank))
+
+// ---------- 幽灵玩家（补位，不是主角） ----------
+//
+// 四条硬要求：
+//   1. 只在真实好友 < MIN_ROWS 时补位，真实好友够多时一个都不加
+//   2. 补进来的人和真实好友同口径重排，不露补位痕迹
+//   3. 数据自洽：榜首够得着、星数 ≤ 3×关卡、步数像人打的
+//   4. 看不出是假的：不打「示例」标记，且榜单会随时间/进度变化
+
+check('真实好友不足 MIN_ROWS 才补位，够了就一个都不加',
+  /if \(rows\.length >= MIN_ROWS\) return rows/.test(rankSrc) &&
+  /const target = Math\.max\(MIN_ROWS, visibleRows\)/.test(rankSrc))
+check('补位的人和真实好友同口径重排（不露补位痕迹）',
+  /rows\.concat\(ghosts\)\.sort\(compareRank\)/.test(rankSrc))
+check('幽灵昵称多样：池子够大且长度/风格混杂（含英文名与长句）',
+  /VIRTUAL_NAME_POOL/.test(rankSrc) &&
+  /'Kevin'/.test(rankSrc) && /'今天也要加油鸭'/.test(rankSrc) && /'小鱼干'/.test(rankSrc))
+check('幽灵榜首最多比玩家高 3 关（玩家不足 5 关时只高 2 关）',
+  /const lead = base < 5 \? 2 : 3/.test(rankSrc))
+check('幽灵按各自倍率跟着玩家推进（玩家推关时名次会真的变）',
+  /const VIRTUAL_RATES = \[1\.16, 1\.09, 1\.03, 0\.97, 0\.92, 0\.87, 0\.82/.test(rankSrc) &&
+  /const rate = VIRTUAL_RATES\[i % VIRTUAL_RATES\.length\] \* \(0\.98 \+ rand\(\) \* 0\.04\)/.test(rankSrc) &&
+  /Math\.min\(base \+ lead, raw\)/.test(rankSrc))
+check('幽灵星数约束在 2~3 星/关（不会出现 Lv.9 却有 80 颗星）',
+  /Math\.min\(rowLevel \* 3, Math\.round\(rowLevel \* \(2 \+ rand\(\) \* 0\.9\)\)\)/.test(rankSrc))
+check('幽灵会「继续玩」：按周浮动关卡、按天微调星数（不是写死的）',
+  /const weekIndex = Math\.floor\(dayIndex \/ 7\)/.test(rankSrc) &&
+  /const wobble = Math\.floor\(weekRand\(\) \* 3\) - 1/.test(rankSrc) &&
+  /const dayRand = makeRandom\(virtualSeed \+ dayIndex \* 7919\)/.test(rankSrc))
+check('幽灵种子与时间都由主域传入（开放数据域没有本地存储）',
+  /seed:\s*this\.wechatService[\s\S]{0,60}getRankSeed/.test(rankSceneSrcForRank) &&
+  /now: Date\.now\(\)/.test(rankSceneSrcForRank) &&
+  /getRankSeed\(\)/.test(wechatSrcForRank))
+check('幽灵与真实好友不可区分：不打「示例」标记、不另起提示条',
+  !/示例榜/.test(rankSrc) && !/drawVirtualTag/.test(rankSrc) && !/部分示例/.test(rankSrc))
 
 // 恢复现场
 game.checkinManager.record = ciBackup.record

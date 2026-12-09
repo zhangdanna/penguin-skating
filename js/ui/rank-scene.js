@@ -14,8 +14,8 @@ import { computeBoardLayout } from './layout'
 const TITLE_HEIGHT = 46
 /** 标题面板 ↔ 排行列表 */
 const GAP_TITLE_LIST = 28
-/** 排行列表距屏幕底部 */
-const LIST_BOTTOM = 88
+/** 排行列表距屏幕底部（榜页底部没有别的东西，留一个安全边距即可） */
+const LIST_BOTTOM = 44
 
 /**
  * 排行榜场景
@@ -45,6 +45,20 @@ export default class RankScene {
     // 开放数据域
     this.openDataContext = null
     this.sharedCanvas = null
+    /** 补发 SHOW_RANK 的定时器（离场必须清掉，否则会在别的场景里乱发消息） */
+    this.rankTimers = []
+    /** 是否正在拖动列表（拖动中才转发 move，避免每次滑屏都发消息） */
+    this.listDragging = false
+    /** 上一次转发 move 的时间（节流用） */
+    this.lastListTouchAt = 0
+    /**
+     * 本轮进榜的标识
+     *
+     * 开放数据域靠它区分「同一轮的重发消息」和「真的重新进榜」：
+     * 前者只重画，后者才重新拉数据。没有这个标识，每次补发都会把
+     * 已经画好的列表清成「加载中」再画回来 —— 玩家看到的就是闪一下。
+     */
+    this.rankSession = 0
 
     this.init()
   }
@@ -172,8 +186,21 @@ export default class RankScene {
 
   /**
    * 请求开放数据域渲染排行榜
+   *
+   * 开放数据域的脚本是异步加载的，`postMessage` 又没有任何回执：
+   * 消息如果落在它注册 `wx.onMessage` 之前，就会被直接丢掉，
+   * 表现为「第一次进排行榜一片空白，退出去再进才出来」。
+   * 所以这里补两次幂等重发；开放数据域那边会忽略 loading 期间的重复消息，
+   * 不会因此多打好几次 getFriendCloudStorage。
    */
   requestRank() {
+    if (!this.openDataContext) return
+
+    this.postRankMessage()
+    this.scheduleRankRetry()
+  }
+
+  postRankMessage() {
     if (!this.openDataContext) return
 
     const vp = viewport()
@@ -182,6 +209,12 @@ export default class RankScene {
 
     this.openDataContext.postMessage({
       type: 'SHOW_RANK',
+      // 本轮进榜的标识：同一次进榜的所有补发消息都带同一个值，
+      // 开放数据域据此只重画、不重新请求（否则列表会闪一下）
+      session: this.rankSession,
+      // 主域才是真正上屏的那张画布，共享画布的尺寸/缩放必须按它来定 ——
+      // 开放数据域自己的 pixelRatio 在部分机型不可靠，各算一套就会整体错位
+      view: { width: vp.width, height: vp.height, dpr: vp.dpr },
       // 把主域可用的内容区域一并告知，开放数据域只在这个矩形内绘制
       layout: {
         x: 16,
@@ -193,8 +226,34 @@ export default class RankScene {
       // 不传过去的话玩家永远在榜上看不到自己
       self: this.wechatService && this.wechatService.getLocalRecord
         ? this.wechatService.getLocalRecord()
-        : null
+        : null,
+      // 示例榜（幽灵对手）的昵称种子：开放数据域没有本地存储，
+      // 只能由主域算好传进去，保证「同一玩家每次看到同一批人」
+      seed: this.wechatService && this.wechatService.getRankSeed
+        ? this.wechatService.getRankSeed()
+        : 1,
+      // 当前时间：幽灵玩家的进度按「周」微调，需要主域把时钟带进去
+      now: Date.now()
     })
+  }
+
+  /**
+   * 补发 SHOW_RANK（首帧消息丢失 / 授权框关闭后开放数据域还没就绪）
+   */
+  scheduleRankRetry() {
+    this.clearRankTimers()
+
+    const delays = [300, 900]
+    delays.forEach((delay) => {
+      this.rankTimers.push(setTimeout(() => {
+        if (this.isVisible) this.postRankMessage()
+      }, delay))
+    })
+  }
+
+  clearRankTimers() {
+    this.rankTimers.forEach((timer) => clearTimeout(timer))
+    this.rankTimers = []
   }
 
   /**
@@ -277,12 +336,17 @@ export default class RankScene {
     this.isVisible = true
     this.authDenied = false
     this.unsupported = false
+    // 每次真正进榜换一个标识：开放数据域据此重新拉一次数据，
+    // 而这次进榜过程中的所有补发消息都只触发重画
+    this.rankSession = Date.now()
 
     this.ensureAuthThenRank()
   }
 
   hide() {
     this.isVisible = false
+    this.listDragging = false
+    this.clearRankTimers()
 
     if (this.openDataContext) {
       this.openDataContext.postMessage({ type: 'HIDE_RANK' })
@@ -369,6 +433,10 @@ export default class RankScene {
       return
     }
 
+    // 尺寸还是 0（开放数据域刚启动、还没画过）时 drawImage 会抛错；
+    // 这一帧先空着，下一帧自然就有了，不要误报「排行榜不可用」
+    if (!this.sharedCanvas.width || !this.sharedCanvas.height) return
+
     try {
       const vp = viewport()
       ctx.drawImage(this.sharedCanvas, 0, 0, vp.width, vp.height)
@@ -419,6 +487,13 @@ export default class RankScene {
     }
 
     this.buttons.forEach(btn => btn.onTouchStart(touch))
+
+    // 列表区域的拖动转给开放数据域：它拿不到触摸事件，
+    // 滚动只能由主域把坐标转发过去
+    if (this.canDragList(touch)) {
+      this.listDragging = true
+      this.postListTouch('start', touch)
+    }
   }
 
   onTouchMove(touch) {
@@ -431,15 +506,55 @@ export default class RankScene {
     buttons.forEach(btn => {
       btn.isHovered = btn.contains(touch.clientX, touch.clientY)
     })
+
+    if (this.listDragging) this.postListTouch('move', touch)
   }
 
   onTouchEnd(touch) {
     if (!this.isVisible) return
+
+    if (this.listDragging) {
+      this.listDragging = false
+      this.postListTouch('end', touch)
+    }
 
     if (this.authDenied && this.authButton) {
       this.authButton.onTouchEnd(touch)
     }
 
     this.buttons.forEach(btn => btn.onTouchEnd(touch))
+  }
+
+  /**
+   * 这一下触摸是否落在可滚动列表上
+   *
+   * 标题面板和右上角 ✕ 在 listTop 之上，不能被当成拖动的起点。
+   */
+  canDragList(touch) {
+    if (!this.openDataContext || !touch) return false
+    return touch.clientY >= this.listTop
+  }
+
+  /**
+   * 把拖动坐标转发给开放数据域
+   * @param {'start'|'move'|'end'} phase
+   * @param {Object} touch - wx 触摸对象（clientX/clientY 已是逻辑坐标）
+   */
+  postListTouch(phase, touch) {
+    if (!this.openDataContext || !touch) return
+
+    // 跨域 postMessage 是 JSON 序列化的，每个 touchmove 都发会明显掉帧。
+    // 拖动按 ~60ms 节流（16 帧/秒足够顺），start / end 必须原样送达。
+    if (phase === 'move') {
+      const now = Date.now()
+      if (now - this.lastListTouchAt < 16) return
+      this.lastListTouchAt = now
+    }
+
+    this.openDataContext.postMessage({
+      type: 'RANK_TOUCH',
+      phase,
+      y: touch.clientY
+    })
   }
 }

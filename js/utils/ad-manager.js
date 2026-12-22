@@ -2,13 +2,17 @@
  * 广告管理器（B2）
  *
  * 设计原则：
- * 1. 只有配置了合法广告位 ID 才创建实例，未开通流量主时整条链路静默关闭；
- * 2. 只做激励视频。Banner / 插屏在本游戏里没有合适的展示位（会遮挡底部操作条），
- *    不做无意义的预加载；
- * 3. 是否发放奖励只看 onClose 的 `isEnded`，中途关闭一律不给；
- * 4. `showRewardedVideoAd()` 返回 Promise<boolean>，调用方无需关心回调时序；
+ * 1. 只有配置了合法广告位 ID 才创建实例，未开通流量主 / 未建某类广告位时
+ *    对应链路静默关闭；
+ * 2. 只做激励视频 + 插屏。原生模板（wx.createCustomAd）在本游戏 375×667 全屏
+ *    版式里没有安全区，会盖住按钮，不接；
+ * 3. 是否发放奖励只看激励视频 onClose 的 `isEnded`，中途关闭一律不给；
+ *    插屏无奖励，只等 onClose 后再继续页面跳转；
+ * 4. `showRewardedVideoAd()` / `showInterstitialAd()` 都返回 Promise<boolean>，
+ *    调用方无需关心回调时序；
  * 5. **致命错误要自断**：广告位不存在 / 未开通流量主时平台会回错误码，
  *    此时必须把实例销毁并通知外部收回入口 —— 否则玩家看到的是「点了没反应」的死按钮。
+ *    激励视频与插屏各自独立自断，互不牵连。
  */
 
 /**
@@ -40,6 +44,17 @@ export default class AdManager {
 
     // 致命错误回调：由调用方（game.js）用来收回广告入口
     this.onInvalid = null
+
+    // 激励视频关闭回调（无论是否看完）：game.js 用它记插屏冷却
+    this.onRewardedClosed = null
+
+    // ---- 插屏广告（独立实例 / 独立自断，不影响激励视频）----
+    this.interstitialUnitId = (adUnits && adUnits.interstitial) || ''
+    this.interstitialAd = null
+    this.interstitialReady = false
+    this.interstitialInvalid = false
+    this.interstitialInvalidReason = ''
+    this.pendingInterstitialResolve = null
   }
 
   /**
@@ -64,11 +79,19 @@ export default class AdManager {
   }
 
   /**
-   * 是否已配置广告位
+   * 是否已配置激励视频广告位
    * @returns {boolean}
    */
   isConfigured() {
     return AdManager.isValidAdUnitId(this.adUnitId)
+  }
+
+  /**
+   * 是否已配置插屏广告位
+   * @returns {boolean}
+   */
+  isInterstitialConfigured() {
+    return AdManager.isValidAdUnitId(this.interstitialUnitId)
   }
 
   /**
@@ -80,9 +103,17 @@ export default class AdManager {
   }
 
   /**
-   * 初始化：未配置或基础库不支持时直接跳过
+   * 初始化：激励视频与插屏各自独立初始化，未配置的跳过
    */
   init() {
+    this.initRewardedVideo()
+    this.initInterstitial()
+  }
+
+  /**
+   * 初始化激励视频
+   */
+  initRewardedVideo() {
     if (this.invalid) return
 
     if (!this.isConfigured()) {
@@ -130,11 +161,81 @@ export default class AdManager {
         console.log('[Ad] 用户中途关闭激励视频，不发放奖励')
       }
       this.settle(ended)
+      this.notifyRewardedClosed(ended)
       // 提前预拉下一条，缩短下次点击的等待
       this.preload()
     })
 
     this.preload()
+  }
+
+  /**
+   * 初始化插屏广告
+   *
+   * 插屏没有入口按钮，不需要 onInvalid 收回 UI；展示前调用
+   * isInterstitialAvailable() 自然就会拿到 false。
+   */
+  initInterstitial() {
+    if (this.interstitialInvalid) return
+
+    if (!this.isInterstitialConfigured()) {
+      console.log('[Ad] 未配置插屏广告位，插屏链路关闭')
+      return
+    }
+
+    if (typeof wx === 'undefined' || !wx.createInterstitialAd) {
+      console.warn('[Ad] 当前基础库不支持插屏广告')
+      return
+    }
+
+    try {
+      this.interstitialAd = wx.createInterstitialAd({ adUnitId: this.interstitialUnitId })
+    } catch (e) {
+      console.warn('[Ad] 创建插屏实例失败:', e)
+      this.interstitialAd = null
+      return
+    }
+
+    const ad = this.interstitialAd
+    if (typeof ad.onLoad === 'function') {
+      ad.onLoad(() => { this.interstitialReady = true })
+    }
+    if (typeof ad.onError === 'function') {
+      ad.onError((err) => {
+        this.interstitialReady = false
+        const code = AdManager.readErrCode(err)
+        const fatal = FATAL_AD_ERROR_CODES[code]
+        console.warn(`[Ad] 插屏出错: ${err && err.errMsg} (code=${code})`)
+
+        if (fatal) {
+          this.disableInterstitial(fatal)
+          return
+        }
+        this.settleInterstitial(false)
+      })
+    }
+    if (typeof ad.onClose === 'function') {
+      ad.onClose(() => {
+        this.interstitialReady = false
+        this.settleInterstitial(true)
+        this.preloadInterstitial()
+      })
+    }
+
+    this.preloadInterstitial()
+  }
+
+  /**
+   * 激励视频关闭后通知外部（用于插屏冷却计时）
+   * @param {boolean} ended
+   */
+  notifyRewardedClosed(ended) {
+    if (typeof this.onRewardedClosed !== 'function') return
+    try {
+      this.onRewardedClosed(ended)
+    } catch (e) {
+      console.warn('[Ad] onRewardedClosed 回调异常:', e)
+    }
   }
 
   /**
@@ -155,6 +256,93 @@ export default class AdManager {
    */
   isRewardedVideoAvailable() {
     return !this.invalid && !!this.rewardedVideoAd
+  }
+
+  /**
+   * 预加载插屏
+   * 部分基础库 / 开发者工具里插屏实例没有 load()，此时交给平台自动预拉。
+   * @returns {Promise<void>}
+   */
+  preloadInterstitial() {
+    const ad = this.interstitialAd
+    if (!ad || this.interstitialInvalid) return Promise.resolve()
+    if (typeof ad.load !== 'function') return Promise.resolve()
+
+    return ad.load()
+      .then(() => { this.interstitialReady = true })
+      .catch(() => { this.interstitialReady = false })
+  }
+
+  /**
+   * 插屏是否可用（game.js 在展示前先问这里）
+   * @returns {boolean}
+   */
+  isInterstitialAvailable() {
+    return !this.interstitialInvalid && !!this.interstitialAd
+  }
+
+  /**
+   * 永久关闭插屏（广告位不存在 / 已关闭）
+   * 只影响插屏，不影响激励视频；幂等。
+   * @param {string} reason
+   */
+  disableInterstitial(reason) {
+    if (this.interstitialInvalid) return
+
+    this.interstitialInvalid = true
+    this.interstitialInvalidReason = reason || 'ad-unavailable'
+    this.interstitialReady = false
+
+    // 给等待中的展示请求一个「没展示」的结论，避免跳转被挂住
+    this.settleInterstitial(false)
+
+    const ad = this.interstitialAd
+    this.interstitialAd = null
+    if (ad) {
+      try {
+        ad.destroy()
+      } catch (e) {
+        // 部分基础库无 destroy / 实例已被平台回收，忽略
+      }
+    }
+  }
+
+  /**
+   * 结束一次插屏展示请求
+   * @param {boolean} value
+   */
+  settleInterstitial(value) {
+    const resolve = this.pendingInterstitialResolve
+    this.pendingInterstitialResolve = null
+    if (resolve) resolve(value)
+  }
+
+  /**
+   * 展示插屏广告
+   *
+   * Promise 在 onClose 时才 resolve(true)：调用方要等广告关掉再切场景，
+   * 不能在 show() resolve 时就把页面跳走（广告还盖在上面）。
+   * @returns {Promise<boolean>} 是否展示并关闭；失败 / 不可用返回 false
+   */
+  showInterstitialAd() {
+    if (this.interstitialInvalid || !this.interstitialAd) return Promise.resolve(false)
+    // 上一次展示尚未结束，直接忽略重复点击
+    if (this.pendingInterstitialResolve) return Promise.resolve(false)
+
+    return new Promise((resolve) => {
+      this.pendingInterstitialResolve = resolve
+      const ad = this.interstitialAd
+
+      ad.show().catch(() => {
+        // show 失败通常是素材未就绪：重新拉一次再试
+        return this.preloadInterstitial()
+          .then(() => ad.show())
+          .catch((err) => {
+            console.warn('[Ad] 插屏展示失败:', err && err.errMsg)
+            this.settleInterstitial(false)
+          })
+      })
+    })
   }
 
   /**
@@ -231,6 +419,7 @@ export default class AdManager {
    */
   destroy() {
     this.settle(false)
+    this.settleInterstitial(false)
 
     if (this.rewardedVideoAd) {
       try {
@@ -240,6 +429,15 @@ export default class AdManager {
       }
       this.rewardedVideoAd = null
     }
+    if (this.interstitialAd) {
+      try {
+        this.interstitialAd.destroy()
+      } catch (e) {
+        // 部分基础库无 destroy，忽略
+      }
+      this.interstitialAd = null
+    }
     this.ready = false
+    this.interstitialReady = false
   }
 }

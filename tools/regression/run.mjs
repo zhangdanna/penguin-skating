@@ -3699,5 +3699,188 @@ wx.setStorageSync('level_1', mapLevel1Backup)
 wx.setStorageSync('level_2', mapLevel2Backup)
 game.backToMenu()
 
+// ---------- [34] 广告位扩展（商城激励 / 插屏频控） ----------
+console.log('\n[34] 广告位扩展（商城激励 / 插屏频控）')
+
+const adPolicyBackup = storage.get('adPolicy')
+const AdPolicyMod = await loadModule(path.join(ROOT, 'js/utils/ad-policy.js'))
+const AdPolicyClass = AdPolicyMod.namespace.default
+const { INTERSTITIAL_POLICY, SHOP_COIN_AD } = AdPolicyMod.namespace
+
+const policy = new AdPolicyClass()
+policy.reset()
+const adT0 = 1_700_000_000_000
+
+check('插屏初始不可展示（前 3 局保护）', policy.canShowInterstitial(adT0) === false)
+for (let i = 0; i < 3; i++) policy.recordWin(adT0 + i * 1000)
+check('前 3 次通关仍不弹插屏', policy.canShowInterstitial(adT0 + 4000) === false,
+  JSON.stringify(policy.getState()))
+policy.recordWin(adT0 + 5000)
+check('第 4 次通关且未看过 → 可展示插屏', policy.canShowInterstitial(adT0 + 6000) === true)
+policy.markInterstitialShown(adT0 + 6000)
+check('插屏展示后立即不可再展示', policy.canShowInterstitial(adT0 + 7000) === false)
+for (let i = 0; i < 3; i++) policy.recordWin(adT0 + 8000 + i * 1000)
+check('间隔不足 3 分钟不展示', policy.canShowInterstitial(adT0 + 12000) === false)
+check('间隔 ≥ 3 分钟且又通 3 局 → 可展示',
+  policy.canShowInterstitial(adT0 + 6000 + INTERSTITIAL_POLICY.minIntervalMs) === true)
+policy.markInterstitialShown(adT0 + 6000 + INTERSTITIAL_POLICY.minIntervalMs)
+for (let i = 0; i < 3; i++) policy.recordWin(adT0 + 200000 + i * 1000)
+check('每日 2 次上限：已展示 2 次后不再展示',
+  policy.canShowInterstitial(adT0 + 10 * 60 * 1000) === false)
+
+policy.reset()
+for (let i = 0; i < 4; i++) policy.recordWin(adT0)
+check('重置后第 4 局可展示', policy.canShowInterstitial(adT0) === true)
+policy.recordRewardedShown(adT0)
+check('刚看完激励视频 60 秒内不弹插屏',
+  policy.canShowInterstitial(adT0 + 59 * 1000) === false)
+check('激励冷却结束后恢复可展示',
+  policy.canShowInterstitial(adT0 + 60 * 1000) === true)
+
+check('商城广告每日 1 次，初始剩 1 次', policy.getShopCoinAdLeft() === 1)
+check('商城广告领一次成功并扣次数',
+  policy.claimShopCoinAd() === true && policy.getShopCoinAdLeft() === 0)
+check('同一天再领被拒', policy.claimShopCoinAd() === false)
+const policyReload = new AdPolicyClass()
+check('商城广告次数持久化（重进仍是 0）', policyReload.getShopCoinAdLeft() === 0)
+
+policy.state.date = '2000-1-1'
+policy.state.interstitialCount = 2
+policy.state.shopCoinCount = 1
+policy.state.totalWins = 9
+policy.save()
+const policyNextDay = new AdPolicyClass()
+const nextDayState = policyNextDay.getState()
+check('跨天只清每日计数，累计通关数保留',
+  policyNextDay.getShopCoinAdLeft() === 1 && nextDayState.totalWins === 9 &&
+  nextDayState.interstitialCount === 0,
+  JSON.stringify(nextDayState))
+
+// ---- AdManager 插屏 ----
+const adInterOff = new AdManager({})
+adInterOff.init()
+check('未配置插屏广告位时不可用', adInterOff.isInterstitialAvailable() === false)
+check('未配置时 showInterstitialAd resolve(false)',
+  (await adInterOff.showInterstitialAd()) === false)
+
+let interCloseCb = null
+let interErrCb = null
+let interDestroyed = 0
+wxBase.createInterstitialAd = () => ({
+  load: () => Promise.resolve(),
+  show: () => Promise.resolve(),
+  onLoad() {},
+  onError(cb) { interErrCb = cb },
+  onClose(cb) { interCloseCb = cb },
+  destroy() { interDestroyed++ }
+})
+const adInterOn = new AdManager({ interstitial: 'adunit-1234567890abcdef' })
+adInterOn.init()
+check('配置合法插屏广告位后可用', adInterOn.isInterstitialAvailable() === true)
+const interShown = adInterOn.showInterstitialAd()
+interCloseCb()
+check('插屏关闭后 resolve(true)', (await interShown) === true)
+
+const adBoth = new AdManager({
+  rewardedVideo: 'adunit-1234567890abcdef',
+  interstitial: 'adunit-1234567890abcdef'
+})
+adBoth.init()
+interErrCb({ errCode: 1008, errMsg: 'not found' })
+check('插屏致命错误只关闭插屏，不连坐激励视频',
+  adBoth.isInterstitialAvailable() === false && adBoth.isRewardedVideoAvailable() === true)
+
+const adInterSoft = new AdManager({ interstitial: 'adunit-1234567890abcdef' })
+adInterSoft.init()
+const interSoftPending = adInterSoft.showInterstitialAd()
+interErrCb({ errCode: 1003, errMsg: 'no suitable ad' })
+check('插屏非致命错误只结束本次，实例保留',
+  (await interSoftPending) === false && adInterSoft.isInterstitialAvailable() === true)
+
+// ---- 商城看广告入口 ----
+let shopAdClicks = 0
+shop.onWatchAd = () => { shopAdClicks++ }
+shop.getAdState = null
+check('未注入广告状态时隐藏看广告入口', shop.isAdButtonVisible() === false)
+const adBtn = shop.getAdButtonRect()
+const hiddenHit = shop.hitTest({ clientX: adBtn.x + 10, clientY: adBtn.y + 10 })
+check('隐藏时点广告位不命中', !hiddenHit || hiddenHit.type !== 'ad')
+
+shop.getAdState = () => ({ available: true, left: 1, reward: 10, dailyLimit: 1 })
+check('广告可用时显示入口', shop.isAdButtonVisible() === true)
+const adHit = shop.hitTest({ clientX: adBtn.x + adBtn.width / 2, clientY: adBtn.y + adBtn.height / 2 })
+check('广告按钮可命中', !!adHit && adHit.type === 'ad', JSON.stringify(adHit))
+shop.onTouchEnd({ clientX: adBtn.x + adBtn.width / 2, clientY: adBtn.y + adBtn.height / 2 })
+check('点广告按钮触发 onWatchAd', shopAdClicks === 1, `${shopAdClicks}`)
+
+shop.getAdState = () => ({ available: true, left: 0, reward: 10, dailyLimit: 1 })
+try {
+  shop.render(makeCtx())
+  check('次数用完时商城渲染不抛错（显示今日已领完）', true)
+} catch (e) {
+  check('次数用完时商城渲染不抛错（显示今日已领完）', false, e.message)
+}
+shop.getAdState = null
+
+// ---- game.js 接线 ----
+check('game 持有广告频控实例', !!game.adPolicy)
+check('game 的商城广告状态只有 adPolicy 一个来源',
+  typeof game.shopScene.getAdState === 'function' &&
+  typeof game.shopScene.onWatchAd === 'function' &&
+  game.shopScene.getAdState().dailyLimit === SHOP_COIN_AD.dailyLimit)
+
+const origAdAvailable = game.adAvailable
+const origShowRewarded = game.adManager.showRewardedVideoAd
+const origCoins = game.coinManager.get()
+game.adPolicy.reset()
+game.adAvailable = true
+game.adManager.showRewardedVideoAd = () => Promise.resolve(true)
+game.onShopWatchAd()
+await new Promise(resolve => setTimeout(resolve, 0))
+check('商城看广告完整观看 → +10❄',
+  game.coinManager.get() === origCoins + SHOP_COIN_AD.reward,
+  `${origCoins} → ${game.coinManager.get()}`)
+check('商城看广告次数扣到 0', game.adPolicy.getShopCoinAdLeft() === 0)
+game.onShopWatchAd()
+await new Promise(resolve => setTimeout(resolve, 0))
+check('每日 1 次上限：再点不重复发币',
+  game.coinManager.get() === origCoins + SHOP_COIN_AD.reward)
+
+// 插屏只在通关结算离开时触发，且等广告关闭后才跳转
+const origInterAvailable = game.adManager.isInterstitialAvailable
+const origShowInterstitial = game.adManager.showInterstitialAd
+game.adPolicy.reset()
+for (let i = 0; i < 4; i++) game.adPolicy.recordWin(adT0)
+game.adManager.isInterstitialAvailable = () => true
+let interResolve = null
+game.adManager.showInterstitialAd = () => new Promise(resolve => { interResolve = resolve })
+let leftResult = 0
+game.leaveResultWithInterstitial(() => { leftResult = 1 })
+check('插屏展示期间不立即跳转', leftResult === 0 && game.interstitialPending === true)
+game.leaveResultWithInterstitial(() => { leftResult = 2 })
+check('插屏展示中连点不会排两次跳转', leftResult === 0)
+interResolve(true)
+await new Promise(resolve => setTimeout(resolve, 0))
+check('插屏关闭后才执行跳转并记一次展示',
+  leftResult === 1 && game.interstitialPending === false &&
+  game.adPolicy.getState().interstitialCount === 1,
+  `${leftResult}/${game.interstitialPending}/${game.adPolicy.getState().interstitialCount}`)
+
+game.adPolicy.reset()
+let deniedResult = 0
+game.leaveResultWithInterstitial(() => { deniedResult = 1 })
+check('频控不满足时不展示插屏、直接跳转',
+  deniedResult === 1 && game.adPolicy.getState().interstitialCount === 0)
+
+// 还原
+game.adAvailable = origAdAvailable
+game.adManager.showRewardedVideoAd = origShowRewarded
+game.adManager.isInterstitialAvailable = origInterAvailable
+game.adManager.showInterstitialAd = origShowInterstitial
+game.coinManager.coins = origCoins
+game.coinManager.save()
+if (adPolicyBackup === undefined) storage.delete('adPolicy')
+else storage.set('adPolicy', adPolicyBackup)
+
 console.log(`\n===== 结果：${passed} 通过 / ${failed} 失败 =====`)
 process.exit(failed === 0 ? 0 : 1)

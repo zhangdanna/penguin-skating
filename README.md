@@ -45,7 +45,7 @@
 | 关卡数据 | `js/levels/level-manager.js` + `generated-levels.js`，由离线 BFS 求解器验证 |
 | 存档 | `wx.getStorageSync / setStorageSync`（H5 下映射到 `localStorage`） |
 | 音频 | `wx.createInnerAudioContext`；BGM 只有 `audio/bgm.wav`（见 `bgmSources`） |
-| 广告 | `wx.createRewardedVideoAd`，仅激励视频；未配置广告位时自动隐藏所有广告入口 |
+| 广告 | `wx.createRewardedVideoAd` + `wx.createInterstitialAd`；未配置广告位时对应链路自动关闭，入口隐藏 |
 | 社交 | 微信开放数据域 `open-data/` 好友排行榜；分享纯传播、不绑定奖励 |
 | 平台能力 | 隐私授权、热更新、`wx.onError` / `wx.onUnhandledRejection` |
 | 构建 / 发布 | Node.js ESM 脚本；`miniprogram-ci` 上传；H5 自带补后缀静态服务器 |
@@ -122,7 +122,7 @@ H5 包自带 `server.js`：源码里的 `import` 没写 `.js` 后缀，纯静态
 | 排行榜 | 开放数据域好友榜；**需授权「微信朋友关系」（不需登录）**，按 关卡 → 星数 → 步数 三级排序，自己固定钉在列表底部 |
 | 分享 | 纯传播无奖励；直连被平台拒时引导右上角菜单 |
 | 隐私授权 | 按需弹窗（`wx.onNeedPrivacyAuthorization`），拒绝后核心玩法仍可玩 |
-| 广告 | 只有激励视频；未配置广告位时整条链路静默关闭，食物不足走每日免费补给兜底 |
+| 广告 | 激励视频（复活 / 补体力 / 商城看广告 +10❄）+ 插屏（仅通关结算离场、低频）；未配置时对应链路静默关闭 |
 
 ---
 
@@ -235,7 +235,7 @@ penguin-skating-game/
 ## 配置
 
 - AppID：`project.config.json` → `appid`
-- 激励视频广告位：`js/config.js` → `AD_UNITS.rewardedVideo`（留空 = 关闭广告，入口自动隐藏）
+- 广告位：`js/config.js` → `AD_UNITS.rewardedVideo`（激励视频）/ `AD_UNITS.interstitial`（插屏，留空 = 关闭）
 - 版本号（热更新提示文案）：`js/config.js` → `GAME_VERSION`
 - 上传密钥：项目根目录 `private.wx.key`（已 gitignore）
 - 分享图：`images/share-image.png`（PNG，建议 5:4）

@@ -609,6 +609,43 @@ const wxAPIs = {
     };
   },
 
+  // 插屏广告（模拟）：本地预览里 1.2 秒后自动关闭，
+  // 用来验证「广告关掉之后才切场景」的时序
+  createInterstitialAd: (options) => {
+    console.log('[Ad] 创建插屏广告实例:', options && options.adUnitId);
+
+    let loadCallback = null;
+    let closeCallback = null;
+    let errorCallback = null;
+    let timer = null;
+
+    return {
+      load: () => {
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            loadCallback && loadCallback();
+            resolve();
+          }, 60);
+        });
+      },
+      show: () => {
+        console.log('[Ad] 显示插屏广告（模拟 1.2 秒后关闭）');
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          closeCallback && closeCallback();
+        }, 1200);
+        return Promise.resolve();
+      },
+      onLoad: (callback) => { loadCallback = callback; },
+      onClose: (callback) => { closeCallback = callback; },
+      onError: (callback) => { errorCallback = callback; },
+      destroy: () => {
+        clearTimeout(timer);
+        loadCallback = closeCallback = errorCallback = null;
+      }
+    };
+  },
+
   // 全局错误兜底（D3）：把浏览器的错误转成小游戏的回调，
   // 这样本地预览也能走到游戏自己的异常复位逻辑
   onError: (callback) => {

@@ -11,6 +11,7 @@ import { ObstacleFactory } from './js/runtime/obstacle'
 import AudioManager from './js/utils/audio-manager'
 import WechatService from './js/utils/wechat-service'
 import AdManager from './js/utils/ad-manager'
+import AdPolicy, { SHOP_COIN_AD } from './js/utils/ad-policy'
 import FoodManager from './js/utils/food-manager'
 import AchievementManager from './js/utils/achievement-manager'
 import ReviveManager from './js/utils/revive-manager'
@@ -103,6 +104,10 @@ export default class Main {
     // 广告（B2：只有配置了真实广告位才启用，否则整条链路关闭）
     this.adManager = null
     this.adAvailable = false
+    // 广告频控与每日次数（插屏节奏 / 商城看广告领雪花币）
+    this.adPolicy = null
+    // 插屏展示中：防止结算页连点「下一关」触发两次跳转
+    this.interstitialPending = false
 
     // 隐私授权弹窗（B4）
     this.privacyScene = null
@@ -343,6 +348,7 @@ export default class Main {
       }
       // 后台期间素材缓存可能已过期，顺手补拉一次，缩短下次点击的等待
       if (this.adAvailable) this.adManager.preload()
+      if (this.adManager.isInterstitialAvailable()) this.adManager.preloadInterstitial()
     }
   }
 
@@ -483,6 +489,7 @@ export default class Main {
     this.computeLayout()
     this.initWechat()
     this.initAudio()
+    this.adPolicy = new AdPolicy()
     this.initAds()
     this.initPrivacy()
     this.initFood()
@@ -626,10 +633,18 @@ export default class Main {
       this.applyAdAvailability()
     }
 
+    // 任何激励视频关闭后都记一次时间：插屏在 60 秒内不打扰刚看完视频的玩家
+    this.adManager.onRewardedClosed = () => {
+      if (this.adPolicy) this.adPolicy.recordRewardedShown()
+    }
+
     this.adManager.init()
     this.adAvailable = this.adManager.isRewardedVideoAvailable()
 
-    console.log(`[Ad] 激励视频可用: ${this.adAvailable}`)
+    console.log(
+      `[Ad] 激励视频可用: ${this.adAvailable}，` +
+      `插屏可用: ${this.adManager.isInterstitialAvailable()}`
+    )
   }
 
   /**
@@ -646,6 +661,82 @@ export default class Main {
     if (this.gameOverScene) {
       this.gameOverScene.setWatchAdVisible(this.adAvailable)
     }
+  }
+
+  /**
+   * 商城「看广告 +10❄」（每日 1 次）
+   *
+   * 只有完整看完才发币；次数在看完后再扣（中途关闭不消耗今日次数）。
+   * 雪花币与鱼两条线物理隔离 —— 这里只加 CoinManager，不碰 FoodManager。
+   */
+  onShopWatchAd() {
+    if (!this.adManager || !this.adAvailable) {
+      wx.showToast({ title: '广告暂不可用', icon: 'none' })
+      return
+    }
+    if (!this.adPolicy) return
+
+    if (this.adPolicy.getShopCoinAdLeft() <= 0) {
+      wx.showToast({ title: '今日次数已用完，明天再来', icon: 'none' })
+      return
+    }
+
+    this.adManager.showRewardedVideoAd().then((ended) => {
+      if (!ended) {
+        wx.showToast({ title: '未看完视频，未获得奖励', icon: 'none' })
+        return
+      }
+      if (!this.adPolicy.claimShopCoinAd()) return
+
+      const gained = this.coinManager.add(SHOP_COIN_AD.reward, '看广告')
+      if (gained <= 0) return
+
+      if (this.audioManager) this.audioManager.playAchievementSound({ gain: 0.6 })
+      wx.showToast({ title: `获得 ${gained}❄`, icon: 'none' })
+      if (this.shopScene) this.shopScene.showToast(`+${gained}❄ 已到账`, 'ok')
+      console.log(`[Ad] 看完激励视频，获得 ${gained}❄（今日剩余 ${this.adPolicy.getShopCoinAdLeft()} 次）`)
+    }).catch(() => {
+      wx.showToast({ title: '广告加载失败，请稍后再试', icon: 'none' })
+    })
+  }
+
+  /**
+   * 通关结算页离开前，按频控尝试展示一次插屏
+   *
+   * 插屏只在「通关结算 → 下一关 / 返回首页」这个停顿点展示：
+   *   - 失败页不弹（别在玩家受挫时补刀，也会干扰复活）；
+   *   - 局中不弹（解谜需要专注）；
+   *   - 广告失败 / 不可用直接执行跳转，绝不把玩家卡在结算页。
+   *
+   * @param {Function} action - 广告关闭（或跳过）后要执行的跳转
+   */
+  leaveResultWithInterstitial(action) {
+    if (this.interstitialPending) return
+
+    if (!this.shouldShowInterstitial()) {
+      action()
+      return
+    }
+
+    this.interstitialPending = true
+    this.adManager.showInterstitialAd().then((shown) => {
+      this.interstitialPending = false
+      if (shown && this.adPolicy) this.adPolicy.markInterstitialShown()
+      action()
+    }).catch(() => {
+      this.interstitialPending = false
+      action()
+    })
+  }
+
+  /**
+   * 当前是否满足插屏展示条件（策略在 js/utils/ad-policy.js）
+   * @returns {boolean}
+   */
+  shouldShowInterstitial() {
+    if (!this.adManager || !this.adManager.isInterstitialAvailable()) return false
+    if (!this.adPolicy || !this.adPolicy.canShowInterstitial()) return false
+    return true
   }
 
   /**
@@ -840,11 +931,19 @@ export default class Main {
     this.sceneManager.register('checkin', this.checkinScene)
 
     // 外观商城：买 / 换装后就地生效（绘制层读 skin-manager 的模块级快照）
-    this.shopScene = new ShopScene(this.sceneManager, this.skinManager, this.coinManager)
+    this.shopScene = new ShopScene(this.sceneManager, this.skinManager, this.coinManager, this.adManager)
     this.shopScene.onClose = () => this.sceneManager.switchTo('menu', { keepAnim: true })
     this.shopScene.onBuy = () => {
       if (this.audioManager) this.audioManager.playAchievementSound({ gain: 0.6 })
     }
+    // 商城「看广告 +10❄」：可用性与剩余次数只有 adManager / adPolicy 一个来源
+    this.shopScene.getAdState = () => ({
+      available: !!this.adAvailable,
+      left: this.adPolicy ? this.adPolicy.getShopCoinAdLeft() : 0,
+      reward: SHOP_COIN_AD.reward,
+      dailyLimit: SHOP_COIN_AD.dailyLimit
+    })
+    this.shopScene.onWatchAd = () => this.onShopWatchAd()
     this.sceneManager.register('shop', this.shopScene)
 
     // 选关页：数据只读，出口只有一个 onSelect（走 startLevelFromMap 统一判定解锁）
@@ -866,10 +965,11 @@ export default class Main {
     this.pauseScene.onBackToMenu = () => this.backToMenu()
 
     this.resultScene = new ResultScene(this.sceneManager)
-    this.resultScene.onNextLevel = () => this.nextLevel()
+    // 离开通关结算页时先过插屏频控；广告关闭 / 失败后才真正跳转
+    this.resultScene.onNextLevel = () => this.leaveResultWithInterstitial(() => this.nextLevel())
     this.resultScene.onReplay = () => this.restartLevel()
     // 结算页直达首页：旧版只有「下一关 / 重玩」，玩家想回首页得先退到对局再点暂停
-    this.resultScene.onBackToMenu = () => this.backToMenu()
+    this.resultScene.onBackToMenu = () => this.leaveResultWithInterstitial(() => this.backToMenu())
     // 星星逐颗亮起时各给一声"叮"，第三颗比第一颗高三个半音，形成上行
     this.resultScene.onStarReveal = (index) => {
       if (this.audioManager) {
@@ -2300,6 +2400,9 @@ export default class Main {
     })
     this.resultScene.setAchievements(newAchievements)
     this.resultScene.show()
+
+    // 记一次通关：插屏频控按「累计通关数 / 距上次插屏的局数」计算
+    if (this.adPolicy) this.adPolicy.recordWin()
 
     this.prefetchNextLevel()
   }

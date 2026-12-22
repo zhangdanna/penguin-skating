@@ -14,6 +14,7 @@ import { CENTER_X, stage } from './layout'
 import { SKIN_ITEMS, TRAY_PALETTES, BG_PALETTES } from '../utils/skin-manager'
 import { COIN_REWARD } from '../utils/coin-manager'
 import { CHECKIN_REWARDS } from '../utils/checkin-manager'
+import { SHOP_COIN_AD } from '../utils/ad-policy'
 import { drawBackgroundSwatch, drawTrayTexture, drawCoinIcon } from './skin-art'
 
 /**
@@ -46,6 +47,15 @@ const TAB_LABELS = [
 const GRID = { x: 34, y: 172, cellW: 148, cellH: 164, gapX: 11, gapY: 12 }
 const PLACEHOLDER = { x: 34, y: 528, width: 307, height: 42 }
 const FOOT_Y = 602
+
+/**
+ * 「看广告 +10❄」按钮：塞进「怎么赚雪花币」引导卡的标题行右侧
+ *
+ * 引导卡本身只有 62 高（标题 + 两行产出说明），没有第三行空间；把按钮
+ * 放到标题行右侧既不扩卡片、也不动商品网格，玩家问「怎么赚雪花币」时
+ * 第一眼就能看到这个主动加速入口。
+ */
+const AD_BTN = { x: PLACEHOLDER.x + PLACEHOLDER.width - 120, y: 528, width: 112, height: 24 }
 
 /** 关闭圆：与成就/签到弹层同一套口径（判定半径比视觉大 6px） */
 const CLOSE = { size: 28, inset: 10, reserve: 50 }
@@ -153,6 +163,9 @@ export default class ShopScene {
     this.onBuy = null
     this.onEquip = null
     this.onWatchAd = null
+    // 广告入口状态：{ available, left, reward, dailyLimit }。
+    // 没有注入时（回归 / 早期预览）整个入口隐藏，不留死按钮。
+    this.getAdState = null
 
   }
 
@@ -638,6 +651,110 @@ export default class ShopScene {
     ctx.fillText(
       `签到 D${day4 ? day4.day : 4} +${day4 ? day4.coins : 0}　·　满签 D${day7 ? day7.day : 7} +${day7 ? day7.coins : 0}　·　新手礼 +${COIN_REWARD.starter}`,
       PLACEHOLDER.x + 18, y + 54)
+
+    this.renderAdButton(ctx)
+  }
+
+  /**
+   * 读广告入口状态（由 game.js 注入）
+   * @returns {{available:boolean,left:number,reward:number,dailyLimit:number}}
+   */
+  readAdState() {
+    const fallback = {
+      available: false,
+      left: 0,
+      reward: SHOP_COIN_AD.reward,
+      dailyLimit: SHOP_COIN_AD.dailyLimit
+    }
+    if (typeof this.getAdState !== 'function') return fallback
+
+    try {
+      const state = this.getAdState()
+      if (!state || typeof state !== 'object') return fallback
+      return {
+        available: !!state.available,
+        left: Math.max(0, parseInt(state.left, 10) || 0),
+        reward: Math.max(0, parseInt(state.reward, 10) || SHOP_COIN_AD.reward),
+        dailyLimit: Math.max(1, parseInt(state.dailyLimit, 10) || SHOP_COIN_AD.dailyLimit)
+      }
+    } catch (e) {
+      console.warn('[Shop] 读取广告状态失败:', e)
+      return fallback
+    }
+  }
+
+  /**
+   * 广告入口是否展示（激励视频未配置 / 已失效时整块隐藏）
+   * @returns {boolean}
+   */
+  isAdButtonVisible() {
+    return this.readAdState().available
+  }
+
+  /**
+   * 广告按钮矩形（命中判定与渲染共用）
+   * @returns {{x:number,y:number,width:number,height:number}}
+   */
+  getAdButtonRect() {
+    return { ...AD_BTN }
+  }
+
+  /**
+   * 引导卡右上角的「看广告 +10❄」
+   *
+   * 状态：
+   *   - available=false → 不画（未接广告 / 广告位失效）
+   *   - left=0 → 灰底「今日已领完」，仍可点（点了给 toast 说明）
+   *   - left>0 → 暖黄底 + 播放三角 + 次数
+   */
+  renderAdButton(ctx) {
+    const state = this.readAdState()
+    if (!state.available) return
+
+    const rect = AD_BTN
+    const cy = rect.y + rect.height / 2
+
+    if (state.left <= 0) {
+      fillRoundRect(ctx, rect.x, rect.y + 2, rect.width, rect.height, 12, 'rgba(31, 58, 95, 0.08)')
+      fillRoundRect(ctx, rect.x, rect.y, rect.width, rect.height, 12, 'rgba(255, 255, 255, 0.72)')
+      strokeRoundRect(ctx, rect.x, rect.y, rect.width, rect.height, 12, 'rgba(31, 58, 95, 0.16)', 1.2)
+
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.font = font(10.5)
+      ctx.fillStyle = 'rgba(31, 58, 95, 0.45)'
+      ctx.fillText('今日已领完', rect.x + rect.width / 2, cy + 0.5)
+      return
+    }
+
+    // 底层假投影 + 暖黄底 + 细边，和商城的浅色按钮体系不打架
+    fillRoundRect(ctx, rect.x, rect.y + 2.5, rect.width, rect.height, 12, '#EFBF4E')
+    fillRoundRect(ctx, rect.x, rect.y, rect.width, rect.height, 12, '#FFE39A')
+    strokeRoundRect(ctx, rect.x, rect.y, rect.width, rect.height, 12, 'rgba(184, 134, 28, 0.65)', 1.2)
+
+    // 播放三角（矢量，不用 emoji —— 低端机上 emoji 会变方块）
+    ctx.beginPath()
+    ctx.moveTo(rect.x + 9, cy - 4.2)
+    ctx.lineTo(rect.x + 9, cy + 4.2)
+    ctx.lineTo(rect.x + 15.2, cy)
+    ctx.closePath()
+    ctx.fillStyle = '#B8861C'
+    ctx.fill()
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.font = font(10)
+    ctx.fillStyle = '#7A4A00'
+    const label = `看广告 +${state.reward}`
+    ctx.fillText(label, rect.x + 19, cy + 0.5)
+    const labelW = ctx.measureText(label).width
+
+    drawCoinIcon(ctx, rect.x + 19 + labelW + 9, cy, 4.8, '#B8861C')
+
+    ctx.textAlign = 'right'
+    ctx.font = font(9)
+    ctx.fillStyle = 'rgba(122, 74, 0, 0.72)'
+    ctx.fillText(`${state.left}/${state.dailyLimit}`, rect.x + rect.width - 8, cy + 0.5)
   }
 
   renderFoot(ctx) {
@@ -749,6 +866,15 @@ export default class ShopScene {
       }
     }
 
+    // 广告按钮在引导卡里，不与商品卡片重叠；隐藏时不接收点击
+    if (this.isAdButtonVisible()) {
+      const rect = AD_BTN
+      if (t.clientX >= rect.x && t.clientX <= rect.x + rect.width &&
+          t.clientY >= rect.y && t.clientY <= rect.y + rect.height) {
+        return { type: 'ad' }
+      }
+    }
+
     const inPanel = t.clientX >= PANEL.x && t.clientX <= PANEL.x + PANEL.width &&
       t.clientY >= PANEL.y && t.clientY <= PANEL.y + PANEL.height
     return inPanel ? null : { type: 'outside' }
@@ -786,6 +912,10 @@ export default class ShopScene {
     }
     if (hit.type === 'item') {
       this.handleItemTap(hit.item)
+      return true
+    }
+    if (hit.type === 'ad') {
+      if (this.onWatchAd) this.onWatchAd()
       return true
     }
 

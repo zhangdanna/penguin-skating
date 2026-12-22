@@ -3,6 +3,7 @@
  * 管理游戏中的成就系统
  */
 import { calcStars } from './score'
+import { COIN_REWARD } from './coin-manager'
 
 /**
  * 里程碑关数：成就口径里的「关卡数」
@@ -42,6 +43,12 @@ const SPEED_RATIO_BLUR = 1.0
 export default class AchievementManager {
   constructor() {
     // 成就定义
+    //
+    // 奖励口径（2026-12-22 体力经济重调）：成就只发雪花币（❄），不再发任何食物。
+    // 原来 15 个成就里有 11 个附带鱼/虾/鱿鱼/金鱼，光前 4 关必得的
+    // 初出茅庐(+3🐟) / 精准操作(+5🐟) / 闪电企鹅(+5🐟) 就白送 13🐟，
+    // 新手玩完第 4 关手里能攒到 27 条鱼，体力稀缺性被直接抵消。
+    // 食物是入场/复活的硬通货，只能来自通关、签到和看广告。
     this.achievements = [
       // 关卡相关成就
       {
@@ -52,7 +59,7 @@ export default class AchievementManager {
         pose: 'cheer',
         prop: 'trophy',
         quote: '第一块冰，稳稳落进洞里啦！',
-        reward: { fish: 3 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.uniqueWins >= 1,
         progress: (stats) => ({ current: Math.min(stats.uniqueWins, 1), target: 1 })
       },
@@ -64,7 +71,7 @@ export default class AchievementManager {
         pose: 'wave',
         prop: 'medal',
         quote: '十关打卡，这枚勋章归我。',
-        reward: { shrimp: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.uniqueWins >= 10,
         progress: (stats) => ({ current: Math.min(stats.uniqueWins, 10), target: 10 })
       },
@@ -76,7 +83,7 @@ export default class AchievementManager {
         pose: 'slide',
         prop: 'snowflake',
         quote: '冰面就是我的跑道。',
-        reward: { squid: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.uniqueWins >= 30,
         progress: (stats) => ({ current: Math.min(stats.uniqueWins, 30), target: 30 })
       },
@@ -88,7 +95,7 @@ export default class AchievementManager {
         pose: 'cheer',
         prop: 'crown',
         quote: '六十关全通，王冠有点沉。',
-        reward: { goldfish: 1 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.uniqueWins >= CAMPAIGN_SIZE,
         progress: (stats) => ({ current: Math.min(stats.uniqueWins, CAMPAIGN_SIZE), target: CAMPAIGN_SIZE })
       },
@@ -102,7 +109,7 @@ export default class AchievementManager {
         pose: 'hold',
         prop: 'target',
         quote: '一步不多，一步不少。',
-        reward: { fish: 5 },
+        reward: { coins: COIN_REWARD.achievement },
         // 第 1 关只留「初出茅庐」一个成就，避免开局就叠好几张卡片
         minWins: 2,
         condition: (stats) => stats.perfectMoves >= 1,
@@ -116,7 +123,7 @@ export default class AchievementManager {
         pose: 'hold',
         prop: 'star',
         quote: '二十次满分，手比脑子快。',
-        reward: { shrimp: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         // 3 星 = 步数≤par = 最短步数，原来 10 次在前 20 关必出；提到 20 次，
         // 让前 20 关不再一关叠好几个成就
         condition: (stats) => stats.perfectMoves >= 20,
@@ -132,7 +139,7 @@ export default class AchievementManager {
         pose: 'slide',
         prop: 'lightning',
         quote: '还没看清，我已经到了。',
-        reward: { fish: 5 },
+        reward: { coins: COIN_REWARD.achievement },
         minWins: 3,
         condition: (stats) => stats.bestSpeedRatio > 0 && stats.bestSpeedRatio <= SPEED_RATIO_FAST
       },
@@ -144,7 +151,7 @@ export default class AchievementManager {
         pose: 'wave',
         prop: 'lightning',
         quote: '光都追不上这一趟。',
-        reward: { squid: 1 },
+        reward: { coins: COIN_REWARD.achievement },
         // 与「闪电企鹅」错开档位：否则简单关卡一局就能把两个一起点亮；
         // 前置门槛提到首通 15 关，避免前 10 关内又白拿一个成就
         minWins: 15,
@@ -160,7 +167,7 @@ export default class AchievementManager {
         pose: 'cheer',
         prop: 'star',
         quote: '连赢三把，手感来了。',
-        reward: { fish: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.maxStreak >= 3,
         progress: (stats) => ({ current: Math.min(stats.maxStreak, 3), target: 3 })
       },
@@ -172,7 +179,7 @@ export default class AchievementManager {
         pose: 'hold',
         prop: 'heart',
         quote: '十五连胜，心跳比冰面还稳。',
-        reward: { shrimp: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.maxStreak >= 15,
         progress: (stats) => ({ current: Math.min(stats.maxStreak, 15), target: 15 })
       },
@@ -184,7 +191,7 @@ export default class AchievementManager {
         pose: 'cheer',
         prop: 'confetti',
         quote: '三十连胜，撒花庆祝。',
-        reward: { squid: 3 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.maxStreak >= 30,
         progress: (stats) => ({ current: Math.min(stats.maxStreak, 30), target: 30 })
       },
@@ -198,7 +205,7 @@ export default class AchievementManager {
         pose: 'peek',
         prop: null,
         quote: '掉下去一次，爬上来更稳。',
-        reward: { fish: 3 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.revives >= 1,
         progress: (stats) => ({ current: Math.min(stats.revives, 1), target: 1 })
       },
@@ -210,7 +217,7 @@ export default class AchievementManager {
         pose: 'wave',
         prop: 'bubbles',
         quote: '十次落水，十次浮上来。',
-        reward: { shrimp: 2 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.revives >= 10,
         progress: (stats) => ({ current: Math.min(stats.revives, 10), target: 10 })
       },
@@ -224,7 +231,7 @@ export default class AchievementManager {
         pose: 'hold',
         prop: 'fish',
         quote: '四种口粮，一样都不能少。',
-        reward: { squid: 1 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => Object.keys(stats.foodEarned).every(
           type => (stats.foodEarned[type] || 0) >= 5
         ),
@@ -241,7 +248,7 @@ export default class AchievementManager {
         pose: 'sleep',
         prop: 'zzz',
         quote: '两小时了，让我眯一会儿。',
-        reward: { shrimp: 3 },
+        reward: { coins: COIN_REWARD.achievement },
         condition: (stats) => stats.totalPlayTime >= 7200,
         progress: (stats) => ({ current: Math.floor(Math.min(stats.totalPlayTime, 7200) / 60), target: 120 })
       }

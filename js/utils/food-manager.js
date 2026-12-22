@@ -13,6 +13,15 @@ const MAX_RECOVERY_BURST = 3
 /** 每日签到送几条鱼 */
 const DAILY_GIFT_AMOUNT = 5
 
+/**
+ * 新存档初始赠送的鱼数
+ *
+ * 2026-12-22 二次收紧：原来送 10🐟，配上成就发鱼，新手玩完第 4 关就有 27 条，
+ * 食物稀缺性完全立不住。教程 1~8 关本身免费且首通各 +1🐟，5 条启动鱼足够
+ * 覆盖到第 9 关（简单关开始收 2🐟 入场费），第一次失败也刚好够看清复活价。
+ */
+export const INITIAL_FISH = 5
+
 export default class FoodManager {
   constructor() {
     // 食物类型及价值
@@ -476,7 +485,7 @@ export default class FoodManager {
     // ① 教程关：教学不产粮。
     //
     // 原来 8 个教程关首通各给 6🐟（速度 1 + 首通 2 + 三星首通 3）= 48🐟，
-    // 加上初始 10🐟，新手第 4 关就顶满 30 上限；重玩还能靠速度奖励 1🐟
+    // 加上初始赠送与成就发鱼，新手第 4 关就顶满 30 上限；重玩还能靠速度奖励 1🐟
     // 无限刷（3 步一局）。现在只保留「首通 1🐟」作为通关反馈，重玩 0，
     // 也不计入连击（教学关不该成为刷连击的入口）。
     if (difficulty === 'tutorial') {
@@ -715,8 +724,8 @@ export default class FoodManager {
       if (saved) {
         this.food = { ...this.food, ...saved }
       } else {
-        // 初始赠送一些食物
-        this.food.fish = 10
+        // 新存档初始赠送（见 INITIAL_FISH 注释）
+        this.food.fish = INITIAL_FISH
         this.saveFood()
       }
     } catch (e) {
@@ -769,7 +778,7 @@ export default class FoodManager {
    */
   resetFood() {
     this.food = {
-      fish: 10,
+      fish: INITIAL_FISH,
       shrimp: 0,
       squid: 0,
       goldfish: 0

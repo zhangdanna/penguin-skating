@@ -2551,11 +2551,11 @@ export default class Main {
       if (notify && this.achievementNotification) {
         this.achievementNotification.add(achievement)
       }
-      if (achievement.reward) {
-        this.foodManager.giveRewards(achievement.reward)
-      }
-      // 成就也给雪花钱：这是「不花钱的玩家」攒第一件外观的主要来源之一
-      if (this.coinManager) this.coinManager.add(COIN_REWARD.achievement, `成就 ${achievement.id}`)
+      // 成就只发雪花币，不再发食物（食物只能来自通关 / 签到 / 看广告）。
+      // 原来这里还会 foodManager.giveRewards(achievement.reward)，前 4 关就白送
+      // 13🐟，体力稀缺性被直接抵消。reward.coins 缺省时回落到全局口径。
+      const coinReward = (achievement.reward && achievement.reward.coins) || COIN_REWARD.achievement
+      if (this.coinManager) this.coinManager.add(coinReward, `成就 ${achievement.id}`)
     })
 
     // 只在"非结算"场景给成就音。

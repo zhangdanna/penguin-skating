@@ -753,13 +753,13 @@ export default class ResultScene {
   }
 
   /**
-   * 成就奖励文案，如「+3🐟」
+   * 成就奖励文案，如「+5❄」（成就只发雪花币；食物字段仅作旧数据兜底）
    * @param {Object} reward
    * @returns {string}
    */
   formatAchievementReward(reward) {
     if (!reward) return ''
-    const icons = { fish: '🐟', shrimp: '🦐', squid: '🦑', goldfish: '🐠' }
+    const icons = { coins: '❄', fish: '🐟', shrimp: '🦐', squid: '🦑', goldfish: '🐠' }
     return Object.keys(icons)
       .filter(key => reward[key] > 0)
       .map(key => `+${reward[key]}${icons[key]}`)

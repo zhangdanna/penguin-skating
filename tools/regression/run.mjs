@@ -4205,5 +4205,42 @@ try {
 game.reviveScene.setRestartCost(0)
 check('0 费教程关重开消耗同步为 0', game.reviveScene.restartCost === 0)
 
+// ---- 成就奖励改版：只发雪花币、不再发食物 ----
+const achDefs = game.achievementManager.achievements
+check('15 个成就全部只发雪花币（5❄），不带任何食物奖励',
+  achDefs.length === 15 && achDefs.every(a => a.reward &&
+    a.reward.coins === COIN_REWARD.achievement &&
+    !a.reward.fish && !a.reward.shrimp && !a.reward.squid && !a.reward.goldfish),
+  achDefs.filter(a => !a.reward || a.reward.coins !== COIN_REWARD.achievement ||
+    a.reward.fish || a.reward.shrimp || a.reward.squid || a.reward.goldfish).map(a => a.id).join(','))
+check('成就页奖励文案显示雪花币（5❄）',
+  game.achievementScene.formatReward({ coins: 5 }) === '5❄',
+  game.achievementScene.formatReward({ coins: 5 }))
+check('结算面板成就行显示 +5❄',
+  game.resultScene.formatAchievementReward({ coins: 5 }) === '+5❄',
+  game.resultScene.formatAchievementReward({ coins: 5 }))
+
+// 新存档初始鱼数：临时清掉 playerFood 键，验证首次进入拿到 5🐟
+const savedPlayerFood = storage.has('playerFood') ? storage.get('playerFood') : undefined
+storage.delete('playerFood')
+const fmFresh = new FoodMod.namespace.default()
+check('新存档初始 5🐟（原 10🐟）',
+  fmFresh.getTotalFood() === 5 && FoodMod.namespace.INITIAL_FISH === 5,
+  `${fmFresh.getTotalFood()} / ${FoodMod.namespace.INITIAL_FISH}`)
+if (savedPlayerFood === undefined) storage.delete('playerFood')
+else storage.set('playerFood', savedPlayerFood)
+
+// 复现用户场景：初始 5🐟 + 前 4 关教程首通各 1🐟 + 早期成就（只发币）= 9🐟（原来 27🐟）
+const fmSim = new FoodMod.namespace.default()
+fmSim.food = { fish: 5, shrimp: 0, squid: 0, goldfish: 0 }
+for (let lv = 1; lv <= 4; lv++) {
+  const r = fmSim.calculateRewards(lv, 5, 5, 10, {
+    difficulty: 'tutorial', firstClear: true, firstThreeStar: true
+  })
+  fmSim.giveRewards(r)
+}
+check('玩完前 4 关只有 9🐟（5 初始 + 4 首通，不再被成就喂到 27）',
+  fmSim.getTotalFood() === 9, `${fmSim.getTotalFood()}`)
+
 console.log(`\n===== 结果：${passed} 通过 / ${failed} 失败 =====`)
 process.exit(failed === 0 ? 0 : 1)

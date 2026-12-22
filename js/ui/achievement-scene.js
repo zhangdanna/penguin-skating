@@ -769,7 +769,10 @@ export default class AchievementScene {
    * 格式化奖励
    */
   formatReward(reward) {
+    if (!reward) return ''
     const parts = []
+    // 成就奖励现在统一是雪花币（❄），不再发食物；食物字段只作旧数据兜底
+    if (reward.coins) parts.push(`${reward.coins}❄`)
     if (reward.fish) parts.push(`${reward.fish}🐟`)
     if (reward.shrimp) parts.push(`${reward.shrimp}🦐`)
     if (reward.squid) parts.push(`${reward.squid}🦑`)

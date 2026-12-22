@@ -56,7 +56,7 @@ game.js
 | `js/ui/pause-scene.js` | 继续游戏 / 重新开始 / 返回菜单 |
 | `js/ui/result-scene.js` | 通关结算：丝带标题 + 关卡徽章（共 200 关）+ 状态卡（差几步到三星）+ 奖励 + 下一关 / 重玩 / 返回首页 + 本关解锁的成就 |
 | `js/ui/gameover-scene.js` | 失败结算（重新挑战 / 看广告复活 / 返回菜单） |
-| `js/ui/revive-scene.js` | 复活选择（看视频 / 10 食物 / 放弃重玩） |
+| `js/ui/revive-scene.js` | 复活选择（看视频 / 20 食物 / 放弃重玩；放弃按钮下方标出重开消耗） |
 | `js/ui/rank-scene.js` | 好友排行榜（把开放数据域画布贴到主域）；右上角珊瑚 ✕ 与成就页同款 |
 | `js/ui/achievement-scene.js` | 成就列表 + 详情弹层（`POPUP` 常量是版式唯一数据源） |
 | `js/ui/achievement-notification.js` | 成就浮层通知，**串行队列**，只渲染队首 |

@@ -792,13 +792,13 @@ export default class ResultScene {
     const midY = REWARD_Y + REWARD_HEIGHT / 2
     ctx.textBaseline = 'middle'
 
-    // 一个都没进账：说明食物满了，只讲结论，不列「🐟×2 未入账」这类明细 ——
-    // 那些本来就没进背包，写出来只是让人心疼
+    // 一个都没进账：如果理论奖励本身有值，说明食物满了被截断；
+    // 如果理论奖励就是 0（教程关重玩），只是这一局没有奖励，别误报「食物已满」
     if (items.length === 0) {
       ctx.font = font(14)
       ctx.fillStyle = COLORS.navySoft
       ctx.textAlign = 'center'
-      ctx.fillText('食物已满', CENTER_X, midY)
+      ctx.fillText(this.getLostRewards().length > 0 ? '食物已满' : '无奖励', CENTER_X, midY)
       return
     }
 

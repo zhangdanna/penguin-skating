@@ -24,18 +24,23 @@ export default class FoodManager {
     }
 
     // 关卡消耗配置
+    //
+    // 2026-12-22 体力经济重调：原来 1/2/3/5 的入场费配上每关首通 6~9🐟 的产出，
+    // 食物长期顶在 30 上限（模拟 120 关平均 28/30，80% 关卡满仓），
+    // 复活永远选食物、广告复活几乎点不到。现在入场费整体上调一档，
+    // 首通净收益从 +4~+6 压到 +1~+3，让食物真正会被消耗。
     this.levelCost = {
       tutorial: 0,  // 教程关卡免费
-      easy: 1,      // 简单关卡
-      medium: 2,    // 中等关卡
-      hard: 3,      // 困难关卡
-      expert: 5     // 专家关卡
+      easy: 2,      // 简单关卡
+      medium: 3,    // 中等关卡
+      hard: 4,      // 困难关卡
+      expert: 6     // 专家关卡
     }
 
     // 通关基础奖励（F1：按难度给固定鱼数，约为入场费的一半）
     // 目的：单次重复通关 ≈ 回本，不再出现"刷一关赚 16 倍"
     this.baseReward = {
-      tutorial: 0,
+      tutorial: 1,
       easy: 1,
       medium: 1,
       hard: 2,
@@ -43,7 +48,8 @@ export default class FoodManager {
     }
 
     // 首通 / 三星首通 / 速度奖励的固定额度
-    this.firstClearBonus = 2      // 首次通过该关额外 2🐟
+    // 首通从 2 降到 1：配合入场费上调，首通净收益不再长期溢满上限
+    this.firstClearBonus = 1      // 首次通过该关额外 1🐟
     this.firstThreeStarBonus = 3  // 首次 3 星通过该关额外 3（= 1🦐）
     this.speedBonus = 1           // 用时达标额外 1🐟
 
@@ -467,7 +473,22 @@ export default class FoodManager {
       details: []
     }
 
-    // ① 通关基础奖励（按难度，与星级解耦：星级体现在三星首通里）
+    // ① 教程关：教学不产粮。
+    //
+    // 原来 8 个教程关首通各给 6🐟（速度 1 + 首通 2 + 三星首通 3）= 48🐟，
+    // 加上初始 10🐟，新手第 4 关就顶满 30 上限；重玩还能靠速度奖励 1🐟
+    // 无限刷（3 步一局）。现在只保留「首通 1🐟」作为通关反馈，重玩 0，
+    // 也不计入连击（教学关不该成为刷连击的入口）。
+    if (difficulty === 'tutorial') {
+      if (firstClear) {
+        rewards.fish += 1
+        rewards.details.push('通关 +1🐟')
+      }
+      rewards.total = this.calcValue(rewards)
+      return rewards
+    }
+
+    // ② 通关基础奖励（按难度，与星级解耦：星级体现在三星首通里）
     const base = this.getBaseReward(difficulty)
     if (base > 0) {
       rewards.fish += base

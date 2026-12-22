@@ -12,7 +12,11 @@ export default class ReviveManager {
     }
 
     // 食物消耗
-    this.foodCost = 10
+    //
+    // 2026-12-22 从 10 提到 20：食物上限 30，10🐟 只占三分之一，
+    // 玩家几乎永远选食物复活、广告复活点不到（模拟 120 关广告复活占比 2~6%）。
+    // 提到 20 后一次复活就吃掉 2/3 管体力，下一次失败自然要权衡看广告或重开。
+    this.foodCost = 20
 
     // 复活惩罚
     this.movePenalty = 5
@@ -22,6 +26,11 @@ export default class ReviveManager {
 
     // 当前关卡是否已复活
     this.currentLevelRevived = false
+
+    // 当前关卡是否已经用「看广告」复活过
+    // 失败结算页给的是第二次机会（例如先用食物复活、再失败），
+    // 但同一关最多只给一次广告复活，避免一天 5 次全砸在同一关上
+    this.currentLevelAdRevived = false
 
     // 上次位置（用于复活后恢复）
     this.lastPosition = null
@@ -70,10 +79,29 @@ export default class ReviveManager {
 
   /**
    * 检查是否可以复活
+   *
+   * @param {string} type - 复活方式
+   * @param {Object} [options]
+   * @param {boolean} [options.fromGameOver=false] - 来自失败结算页的「看广告复活」。
+   *        失败页只给广告这一条二次机会：即使本关已经在复活面板复活过（例如用食物），
+   *        只要本关还没用过广告复活、且今日广告次数还有剩余，就允许再复活一次。
    */
-  canRevive(type) {
+  canRevive(type, options = {}) {
+    const { fromGameOver = false } = options || {}
+
+    if (fromGameOver) {
+      if (type !== 'watchAd') return false
+      if (this.currentLevelAdRevived) return false
+      return this.getRemainingCount(type) > 0
+    }
+
     // 当前关卡已复活过
     if (this.currentLevelRevived) {
+      return false
+    }
+
+    // 本关已经通过失败页看过广告，就不再从面板重复给
+    if (type === 'watchAd' && this.currentLevelAdRevived) {
       return false
     }
 
@@ -105,10 +133,16 @@ export default class ReviveManager {
    * 执行复活
    * @param {string} type - 复活类型
    * @param {Object} foodManager - 食物管理器（用于消耗食物）
+   * @param {Object} [options] - 透传给 canRevive（fromGameOver）
    * @returns {Object} 复活结果
    */
-  revive(type, foodManager = null) {
-    if (!this.canRevive(type)) {
+  revive(type, foodManager = null, options = {}) {
+    const { fromGameOver = false } = options || {}
+
+    if (!this.canRevive(type, options)) {
+      if (fromGameOver && this.currentLevelAdRevived) {
+        return { success: false, reason: '本关已复活' }
+      }
       return { success: false, reason: '已达今日上限' }
     }
 
@@ -121,6 +155,7 @@ export default class ReviveManager {
       this.dailyRevive.useFood++
     } else {
       this.dailyRevive[type]++
+      if (type === 'watchAd') this.currentLevelAdRevived = true
     }
 
     // 标记已复活
@@ -163,6 +198,7 @@ export default class ReviveManager {
    */
   resetLevelRevive() {
     this.currentLevelRevived = false
+    this.currentLevelAdRevived = false
   }
 
   /**
@@ -173,6 +209,7 @@ export default class ReviveManager {
     return {
       dailyRevive: { ...this.dailyRevive },
       currentLevelRevived: this.currentLevelRevived,
+      currentLevelAdRevived: this.currentLevelAdRevived,
       limits: { ...this.dailyLimits },
       foodCost: this.foodCost,
       movePenalty: this.movePenalty,
@@ -220,6 +257,7 @@ export default class ReviveManager {
   resetData() {
     this.dailyRevive = this.createDailyRevive()
     this.currentLevelRevived = false
+    this.currentLevelAdRevived = false
     this.saveDailyRevive()
   }
 }

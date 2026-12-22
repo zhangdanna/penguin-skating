@@ -1849,8 +1849,8 @@ check('重刷一关（无首通 / 无速度 / 无连击）只给基础 2🐟',
 const firstReward = fmRepeat.calculateRewards(10, 40, 40, 88, {
   difficulty: 'hard', firstClear: true, firstThreeStar: true
 })
-check('首通 + 三星首通 + 速度 = 5🐟 + 1🦐（价值 8）',
-  firstReward.fish === 5 && firstReward.shrimp === 1 && firstReward.total === 8,
+check('首通 + 三星首通 + 速度 = 4🐟 + 1🦐（价值 7）',
+  firstReward.fish === 4 && firstReward.shrimp === 1 && firstReward.total === 7,
   JSON.stringify(firstReward.details))
 
 const fmCap = new FoodMod.namespace.default()
@@ -4117,6 +4117,93 @@ check('game.js 的 init() 在 initWechat 之前调用 migrateStorage',
 check('备份清单覆盖核心成果（关卡/雪花币/食物/外观）',
   ['gameProgress', 'snowCoins', 'playerFood', 'ownedSkins', 'checkin']
     .every(k => CRITICAL_KEYS.indexOf(k) >= 0))
+
+// ---------- 2026-12-22 体力经济重调 ----------
+//
+// 玩家反馈：食物太容易获取，复活永远选食物，看广告复活几乎点不到。
+// 实测现行参数 120 关模拟：平均食物 28/30、80% 关卡满仓、广告复活只占复活决策 2~6%。
+// 调整：入场费上调、首通 2→1、教程关只给首通 1🐟、食物复活 10→20🐟、
+// 失败结算页的看广告复活打通为「本关第二次机会」。
+console.log('\n[42] 体力经济重调（产出收紧 / 复活定价 / 失败页广告复活）')
+
+check('入场费上调为 0 / 2 / 3 / 4 / 6',
+  ['tutorial', 'easy', 'medium', 'hard', 'expert'].map(d => fm.getLevelCost(d)).join(',') === '0,2,3,4,6',
+  ['tutorial', 'easy', 'medium', 'hard', 'expert'].map(d => fm.getLevelCost(d)).join(','))
+
+check('首通奖励 2 → 1，三星首通保持 3（1🦐）',
+  fm.firstClearBonus === 1 && fm.firstThreeStarBonus === 3,
+  `${fm.firstClearBonus}/${fm.firstThreeStarBonus}`)
+
+const fmTut = new FoodMod.namespace.default()
+fmTut.food = { fish: 0, shrimp: 0, squid: 0, goldfish: 0 }
+const tutFirst = fmTut.calculateRewards(1, 5, 5, 10, {
+  difficulty: 'tutorial', firstClear: true, firstThreeStar: true
+})
+check('教程关首通只给 1🐟（不再吃速度 / 首通 / 三星首通）',
+  tutFirst.fish === 1 && tutFirst.shrimp === 0 && tutFirst.total === 1,
+  JSON.stringify(tutFirst.details))
+const tutReplay = fmTut.calculateRewards(1, 5, 5, 10, {
+  difficulty: 'tutorial', firstClear: false, firstThreeStar: false
+})
+check('教程关重玩 0 奖励，且不计入连击',
+  tutReplay.fish === 0 && tutReplay.total === 0 && fmTut.consecutiveWins === 0,
+  `${tutReplay.total}/${fmTut.consecutiveWins}`)
+const easyFirst = fmTut.calculateRewards(10, 10, 10, 20, {
+  difficulty: 'easy', firstClear: true, firstThreeStar: true
+})
+check('简单关首通 6🐟 - 2🐟 入场 = 净 +4（原来 +6）',
+  easyFirst.fish === 3 && easyFirst.shrimp === 1 && easyFirst.total === 6,
+  JSON.stringify(easyFirst.details))
+
+const rm = game.reviveManager
+const rmBackup = {
+  dailyRevive: { ...rm.dailyRevive },
+  currentLevelRevived: rm.currentLevelRevived,
+  currentLevelAdRevived: rm.currentLevelAdRevived
+}
+rm.resetData()
+check('食物复活价 20🐟（占上限 30 的 2/3）', rm.foodCost === 20 && rm.getStatus().foodCost === 20, `${rm.foodCost}`)
+check('本关未复活时，面板可看广告复活', rm.canRevive('watchAd') === true)
+check('本关未复活时，失败页广告复活也可用', rm.canRevive('watchAd', { fromGameOver: true }) === true)
+
+rm.currentLevelRevived = true
+check('面板复活后，面板不再给任何复活',
+  rm.canRevive('watchAd') === false && rm.canRevive('useFood') === false)
+check('面板（食物）复活后，失败页仍可看一次广告复活',
+  rm.canRevive('watchAd', { fromGameOver: true }) === true)
+rm.currentLevelAdRevived = true
+check('本关已看过广告复活后，失败页不再给第二次',
+  rm.canRevive('watchAd', { fromGameOver: true }) === false)
+
+rm.resetLevelRevive()
+rm.dailyRevive.watchAd = rm.dailyLimits.watchAd
+check('今日 5 次广告复活用完后，面板与失败页都不可用',
+  rm.canRevive('watchAd') === false && rm.canRevive('watchAd', { fromGameOver: true }) === false,
+  `remaining=${rm.getRemainingCount('watchAd')}`)
+
+rm.dailyRevive = rmBackup.dailyRevive
+rm.currentLevelRevived = rmBackup.currentLevelRevived
+rm.currentLevelAdRevived = rmBackup.currentLevelAdRevived
+rm.saveDailyRevive()
+
+check('看广告换食物给 15🐟（max(15, 入场费)）',
+  game.getAdFoodReward(2) === 15 && game.getAdFoodReward(6) === 15 && game.getAdFoodReward(20) === 20,
+  `${game.getAdFoodReward(2)}/${game.getAdFoodReward(6)}/${game.getAdFoodReward(20)}`)
+
+game.reviveScene.setRestartCost(4)
+check('复活面板同步重开消耗（放弃重玩副标题用）',
+  game.reviveScene.restartCost === 4, `${game.reviveScene.restartCost}`)
+try {
+  game.reviveScene.show()
+  game.reviveScene.render(makeCtx())
+  game.reviveScene.hide()
+  check('复活面板（含重开消耗副标题）渲染不抛错', true)
+} catch (e) {
+  game.reviveScene.hide()
+  check('复活面板（含重开消耗副标题）渲染不抛错', false, e.message)
+}
+game.reviveScene.setRestartCost(0)
+check('0 费教程关重开消耗同步为 0', game.reviveScene.restartCost === 0)
 
 console.log(`\n===== 结果：${passed} 通过 / ${failed} 失败 =====`)
 process.exit(failed === 0 ? 0 : 1)

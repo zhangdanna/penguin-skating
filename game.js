@@ -663,7 +663,10 @@ export default class Main {
       this.reviveScene.setOptionVisible('watchAd', this.adAvailable)
     }
     if (this.gameOverScene) {
-      this.gameOverScene.setWatchAdVisible(this.adAvailable)
+      // 失败页的广告复活是「本关第二次机会」：本关已经看过广告复活就不再显示
+      const showGameOverAd = this.adAvailable &&
+        (!this.reviveManager || this.reviveManager.canRevive('watchAd', { fromGameOver: true }))
+      this.gameOverScene.setWatchAdVisible(showGameOverAd)
     }
   }
 
@@ -1050,6 +1053,17 @@ export default class Main {
       this.currentLevel = levelNum
       this.levelManager.setCurrentLevel(levelNum)
 
+      // 每进入一关都清掉上一关的复活标记：
+      // 原来只在 restartLevel / nextLevel 里重置，从选关页进新关时会带着
+      // currentLevelRevived = true，本关第一次失败会直接跳过复活面板
+      if (this.reviveManager) {
+        this.reviveManager.resetLevelRevive()
+      }
+      // 复活面板的「放弃重玩」要显示重开再扣多少入场费
+      if (this.reviveScene) {
+        this.reviveScene.setRestartCost(cost)
+      }
+
       // 创建游戏对象（关卡坐标按格换算到当前棋盘）
       const grid = {
         cols: GRID_COLS,
@@ -1213,9 +1227,10 @@ export default class Main {
     const { levelNum, restart = true, action = '开始关卡' } = options
 
     if (this.adAvailable) {
+      const reward = this.getAdFoodReward(cost)
       wx.showModal({
         title: '食物不足',
-        content: `${action}需要 ${cost}🐟，是否观看广告获取食物？`,
+        content: `${action}需要 ${cost}🐟，观看广告可得 ${reward}🐟，是否观看？`,
         confirmText: '看广告',
         cancelText: '取消',
         success: (res) => {
@@ -1290,6 +1305,16 @@ export default class Main {
   }
 
   /**
+   * 看广告换食物的奖励量：至少要够续上这一关并留点余量
+   * 15🐟 = 半管体力（上限 30），与复活 20🐟 的定价对齐
+   * @param {number} cost - 本关所需食物
+   * @returns {number}
+   */
+  getAdFoodReward(cost) {
+    return Math.max(15, Math.floor(Number(cost) || 0))
+  }
+
+  /**
    * 观看激励视频换食物（食物不足时的兜底入口）
    * 看完后直接续上刚才那一关，避免玩家还要回菜单再点一次
    * @param {number} cost - 本关所需食物
@@ -1304,7 +1329,7 @@ export default class Main {
       return
     }
 
-    const reward = Math.max(10, cost)
+    const reward = this.getAdFoodReward(cost)
 
     this.adManager.showRewardedVideoAd().then((ended) => {
       if (!ended) {
@@ -1312,9 +1337,14 @@ export default class Main {
         return
       }
 
-      this.foodManager.addFish(reward)
-      wx.showToast({ title: `获得 ${reward}🐟`, icon: 'none' })
-      console.log(`[Ad] 看完激励视频，获得 ${reward} 食物`)
+      const actual = this.foodManager.addFish(reward)
+      if (actual <= 0) {
+        wx.showToast({ title: '食物已满，未能入账', icon: 'none' })
+        console.log(`[Ad] 看完激励视频，但食物已满（${this.foodManager.getTotalFood()}/${this.foodManager.maxFood}），未入账`)
+        return
+      }
+      wx.showToast({ title: `获得 ${actual}🐟`, icon: 'none' })
+      console.log(`[Ad] 看完激励视频，获得 ${actual} 食物（理论 ${reward}）`)
 
       // 食物已补足，重新进入该关（食物检查会通过）
       if (restart && typeof levelNum === 'number') {
@@ -2153,6 +2183,11 @@ export default class Main {
         this.hintManager.registerFail(this.currentLevel)
       }
       this.gameOverScene.setHintState(this.hintManager ? this.hintManager.get() : 0)
+      // 失败页的「看广告复活」只在真正可用时显示：本关已看过广告复活 /
+      // 今日 5 次用完 / 广告不可用都收起，避免点了弹「次数已用完」的假按钮
+      this.gameOverScene.setWatchAdVisible(
+        this.adAvailable && this.reviveManager.canRevive('watchAd', { fromGameOver: true })
+      )
       this.gameOverScene.show()
     }
   }
@@ -2237,6 +2272,9 @@ export default class Main {
   /**
    * 游戏结束-观看广告复活
    * 走 ReviveManager 的统一复活入口；只有完整看完视频才发放复活
+   *
+   * 这是失败结算页的「第二次机会」：即使本关已经在复活面板用食物复活过，
+   * 只要本关还没用过广告复活、今日次数还有剩余，就能再复活一次。
    */
   onGameOverWatchAd() {
     console.log('游戏结束-观看广告')
@@ -2246,8 +2284,11 @@ export default class Main {
       return
     }
 
-    if (!this.reviveManager.canRevive('watchAd')) {
-      wx.showToast({ title: '今日广告次数已用完', icon: 'none' })
+    if (!this.reviveManager.canRevive('watchAd', { fromGameOver: true })) {
+      const reason = this.reviveManager.getRemainingCount('watchAd') <= 0
+        ? '今日广告次数已用完'
+        : '本关已复活'
+      wx.showToast({ title: reason, icon: 'none' })
       return
     }
 
@@ -2257,7 +2298,7 @@ export default class Main {
         return
       }
 
-      const result = this.reviveManager.revive('watchAd', this.foodManager)
+      const result = this.reviveManager.revive('watchAd', this.foodManager, { fromGameOver: true })
       if (result.success) {
         this.gameOverScene.hide()
         this.onReviveSuccess(result)

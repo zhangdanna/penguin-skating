@@ -35,6 +35,10 @@ export default class ReviveScene {
     this.onReviveFail = null
     this.onGiveUp = null
 
+    // 重开本关要再付的入场费（由 game.js 每次加载关卡时同步）：
+    // 显示在「放弃重玩」下方，让玩家能直接比较「20🐟 复活 / 看广告 / 重开扣几🐟」
+    this.restartCost = 0
+
     this.buttons = []
     this.init()
   }
@@ -149,6 +153,16 @@ export default class ReviveScene {
    */
   relayout() {
     this.init()
+  }
+
+  /**
+   * 同步「重玩再消耗多少鱼」
+   * @param {number} cost - 本关入场费（0 表示免费关）
+   */
+  setRestartCost(cost) {
+    const next = Math.max(0, Math.floor(Number(cost) || 0))
+    if (next === this.restartCost) return
+    this.restartCost = next
   }
 
   /**
@@ -361,6 +375,12 @@ export default class ReviveScene {
       } else if (key === 'useFood') {
         disabled = !this.reviveManager.hasEnoughFood(this.foodManager)
         subText = `(当前: ${this.foodManager.getTotalFood()}🐟)`
+      } else if (key === 'giveUp') {
+        // 重开要再付入场费，直接写在按钮下面：否则玩家只看到「20🐟 复活」，
+        // 不知道「放弃重玩」其实更便宜，也不知道重开不是免费的
+        subText = this.restartCost > 0
+          ? `(重玩再消耗 ${this.restartCost}🐟)`
+          : '(重玩免费)'
       }
 
       // 本关已复活过：所有复活方式都不可用（"放弃重玩"除外）

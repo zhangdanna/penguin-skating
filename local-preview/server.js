@@ -101,11 +101,12 @@ function sendFile(req, res, filePath, statusCode = 200) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-    // 入口 html 不缓存（改完刷新就能看到），其余静态资源长缓存
-    const isHtml = ext === '.html';
+    // 本地预览一律不缓存：JS 模块按 1 小时缓存会让改完代码后刷新仍是旧逻辑
     const headers = {
       'Content-Type': contentType,
-      'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+      Expires: '0',
       'Access-Control-Allow-Origin': '*',
       Vary: 'Accept-Encoding'
     };

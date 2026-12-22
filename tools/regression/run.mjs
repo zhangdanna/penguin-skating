@@ -716,11 +716,14 @@ adOff.init()
 check('未配置广告位时不创建实例', adOff.isRewardedVideoAvailable() === false)
 check('未配置时 showRewardedVideoAd resolve(false)',
   (await adOff.showRewardedVideoAd()) === false)
-check('game.adAvailable 与配置一致（当前未配置 → false）',
-  game.adAvailable === false && game.adManager.isConfigured() === false)
+// 配置填了真实广告位后 adAvailable 会变 true，断言不能写死 false，按配置推导
+const adExpected = game.adManager.isConfigured()
+check('game.adAvailable 与配置一致（已配置真实广告位 → true，未配置 → false）',
+  game.adAvailable === adExpected, `${game.adAvailable} vs ${adExpected}`)
 game.reviveScene.setOptionVisible('watchAd', game.adAvailable)
-check('广告不可用时复活页隐藏"看视频复活"',
-  game.reviveScene.buttons[0].isVisible === false, `${game.reviveScene.buttons[0].isVisible}`)
+check('复活页"看视频复活"入口与广告可用性一致',
+  game.reviveScene.buttons[0].isVisible === game.adAvailable,
+  `${game.reviveScene.buttons[0].isVisible} vs ${game.adAvailable}`)
 
 // 用可控桩验证完整观看 / 中途关闭
 let adCloseCb = null
@@ -3153,9 +3156,9 @@ check('扣款：余额不足返回 false 且不动余额',
   wallet.spend(60) === false && wallet.get() === 50, `${wallet.get()}`)
 check('扣款：余额足够时扣干净', wallet.spend(50) === true && wallet.get() === 0)
 
-check('产出表：首通 1 / 首三星 2 / 成就 10 / 新手 60',
+check('产出表：首通 1 / 首三星 2 / 成就 5 / 新手 60',
   COIN_REWARD.firstClear === 1 && COIN_REWARD.firstThreeStar === 2 &&
-  COIN_REWARD.achievement === 10 && COIN_REWARD.starter === 60,
+  COIN_REWARD.achievement === 5 && COIN_REWARD.starter === 60,
   JSON.stringify(COIN_REWARD))
 check('D1 预算够买最便宜的一件（新手礼 60 + 首通 3×1 ≥ 60，且不必打三星）',
   COIN_REWARD.starter + COIN_REWARD.firstClear * 3 >= 60)
@@ -3214,9 +3217,46 @@ check('默认托盘不再是珊瑚色（买了珊瑚皮肤才有升级感）', (
   const src = fs.readFileSync(path.join(ROOT, 'js/runtime/target.js'), 'utf8')
   return /const PLATE_TOP = '#FFF6E6'/.test(src) && /const PLATE_EDGE = 'rgba\(201, 146, 58/.test(src)
 })())
-check('珊瑚托盘有专属纹理（drawTrayTexture 认 tray_coral）',
-  /id !== 'tray_shell' && id !== 'tray_coral'/.test(
-    fs.readFileSync(path.join(ROOT, 'js/ui/skin-art.js'), 'utf8')))
+check('珊瑚 / 姜饼 / 礼盒托盘都有专属纹理（drawTrayTexture 认全部 4 种）', (() => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/ui/skin-art.js'), 'utf8')
+  return /TRAY_TEXTURE_IDS = \['tray_shell', 'tray_coral', 'tray_ginger', 'tray_gift'\]/.test(src) &&
+    /id === 'tray_ginger'/.test(src) && /id === 'tray_gift'/.test(src)
+})())
+check('贝壳托盘与深海夜价格已互换（260 / 380）',
+  SKIN_ITEMS.find(i => i.id === 'tray_shell').price === 260 &&
+  SKIN_ITEMS.find(i => i.id === 'bg_deep').price === 380)
+check('圣诞新品齐备：姜饼托盘 / 礼盒托盘 / 圣诞夜',
+  ['tray_ginger', 'tray_gift', 'bg_xmas'].every(id => {
+    const item = SKIN_ITEMS.find(i => i.id === id)
+    return !!item && item.price > 0 && !!TRAY_PALETTES[id] === (item.category === 'stage') &&
+      (item.category === 'stage' ? true : !!BG_PALETTES[id])
+  }))
+check('水体色标遵循上浅下深（自然透光规律，含圣诞夜/迎春）', (() => {
+  const lum = hex => {
+    const h = hex.replace('#', '')
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16))
+    return 0.299 * r + 0.587 * g + 0.114 * b
+  }
+  return Object.keys(BG_PALETTES).every(id => {
+    const s = BG_PALETTES[id].stops
+    return lum(s[0][1]) > lum(s[s.length - 1][1]) + 40
+  })
+})())
+const skinArtMod = (await loadModule(path.join(ROOT, 'js/ui/skin-art.js'))).namespace
+check('节日企鹅配件齐备且都能画出来（麋鹿角/冬青花环/桃花枝/醒狮帽）',
+  ['antlers', 'holly', 'blossom', 'lion_hat'].every(id => {
+    const item = SKIN_ITEMS.find(i => i.id === id)
+    return !!item && item.category === 'penguin' && item.price > 0 &&
+      skinArtMod.drawPenguinAccessory(makeCtx(), id) === true
+  }))
+check('迎春海域背景已上架且 4 档色标齐全',
+  SKIN_ITEMS.some(i => i.id === 'bg_spring' && i.category === 'bg' && i.price > 0) &&
+  Array.isArray(BG_PALETTES.bg_spring.stops) && BG_PALETTES.bg_spring.stops.length === 4)
+check('毛线帽 / 醒狮帽的折边下移到头顶最宽处（不再悬浮）', (() => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/ui/skin-art.js'), 'utf8')
+  return /ctx\.ellipse\(0, -22\.2, 14\.4, 3\.6/.test(src) &&
+    /ctx\.ellipse\(0, -22\.2, 15, 3\.8/.test(src)
+})())
 
 // ---- 购买 / 穿戴 ----
 const wallet2 = new CoinManagerClass()
@@ -3308,8 +3348,8 @@ check('点限定不会扣钱', (() => {
 })())
 
 // 在商城里买一件（用耳机 —— 前面的用例没 grant 过它）
-wallet2.add(200)
 const headphones = SKIN_ITEMS.find(i => i.id === 'headphones')
+wallet2.add(headphones.price + 50)
 const beforeCoins = wallet2.get()
 shop.handleItemTap(headphones)
 check('商城点击能真的买到 + 扣款',
@@ -3346,6 +3386,57 @@ try {
   check('商城整屏渲染不抛错', false, e.message)
 }
 
+// 展台 / 背景页签含圣诞新品，纹理与色卡路径都要能走通
+;['stage', 'bg'].forEach((tab) => {
+  shop.activeTab = tab
+  try {
+    shop.render(makeCtx())
+    check(`商城「${tab}」页签渲染不抛错（含圣诞新品）`, true)
+  } catch (e) {
+    check(`商城「${tab}」页签渲染不抛错（含圣诞新品）`, false, e.message)
+  }
+})
+shop.activeTab = 'penguin'
+
+// ---- 商城网格上下滚动（企鹅页签 8 件 = 4 行，可视 2 行） ----
+shop.resetScroll()
+check('企鹅页签超过 4 件且可上下滚动',
+  shop.getVisibleItems().length >= 6 && shop.getMaxScroll() > 0,
+  `${shop.getVisibleItems().length} 件 / max ${shop.getMaxScroll()}`)
+
+let tapDuringDrag = 0
+const origHandleTap = shop.handleItemTap
+shop.handleItemTap = () => { tapDuringDrag++ }
+shop.onTouchStart({ clientX: 100, clientY: 440 })
+shop.onTouchMove({ clientX: 100, clientY: 410 })
+shop.onTouchMove({ clientX: 100, clientY: 330 })
+check('向上拖动 → scrollY 增大', shop.scrollY > 0, `${shop.scrollY}`)
+shop.onTouchEnd({ clientX: 100, clientY: 330 })
+check('拖动松手不触发点击购买', tapDuringDrag === 0, `${tapDuringDrag}`)
+shop.handleItemTap = origHandleTap
+shop.velocity = 0
+
+check('滚动被夹在 [0, maxScroll] 内',
+  shop.setScroll(99999) === shop.getMaxScroll() && shop.setScroll(-50) === 0,
+  `${shop.getMaxScroll()}`)
+shop.setScroll(shop.getMaxScroll())
+const lastIdx = shop.getVisibleItems().length - 1
+const lastRect = shop.getCardRect(lastIdx)
+const lastHit = shop.hitTest({ clientX: lastRect.x + 20, clientY: lastRect.y + 20 })
+check('滚到底部后最后一件商品可命中',
+  !!lastHit && lastHit.type === 'item' && lastHit.item.id === shop.getVisibleItems()[lastIdx].id,
+  JSON.stringify(lastHit && lastHit.type))
+check('网格可视区外的位置（引导卡上）不会误命中卡片', (() => {
+  const h = shop.hitTest({ clientX: 100, clientY: 530 })
+  return !h || h.type !== 'item'
+})())
+shop.setScroll(120)
+shop.onTouchEnd({ clientX: 150, clientY: 142 })
+check('切换页签后滚动回到顶部', shop.activeTab === 'stage' && shop.scrollY === 0,
+  `${shop.activeTab}/${shop.scrollY}`)
+shop.activeTab = 'penguin'
+shop.resetScroll()
+
 const shopSrc = fs.readFileSync(path.join(ROOT, 'js/ui/shop-scene.js'), 'utf8')
 check('商城标题显示为「商城」', /ctx\.fillText\('商城', PANEL\.x \+ 28, TITLE_Y\)/.test(shopSrc))
 check('余额胶囊给关闭圆留出安全距（含判定外扩）', /CLOSE = \{[^}]*reserve: 50/.test(shopSrc))
@@ -3364,7 +3455,23 @@ check('商城可见文案统一写「雪花币」',
   !/fillText\('[^']*雪花钱/.test(shopSrc) && !/showToast\(`雪花钱/.test(shopSrc))
 check('页脚不再重复解释「恢复默认」（按钮已经写明）',
   !/已穿戴的卡片再点一次/.test(shopSrc))
-check('两行页脚与引导卡之间留出匀称间距', /const FOOT_Y = 602/.test(shopSrc))
+check('两行页脚与引导卡之间留出匀称间距', /const FOOT_Y = 610/.test(shopSrc))
+check('引导卡加高到 78 并给标题行/广告按钮留出上下间距',
+  /const PLACEHOLDER = \{ x: 34, y: 520, width: 307, height: 78 \}/.test(shopSrc) &&
+  /const AD_BTN = \{[^}]*height: 26 \}/.test(shopSrc))
+check('商品角标三档都有商品落进来（涨价后阈值同步）',
+  new Set(['hat_winter', 'tray_coral', 'bg_deep'].map(id =>
+    shop.getItemTag(SKIN_ITEMS.find(i => i.id === id)).text)).size === 3)
+check('前 20 关不再白拿一串成就（易得成就门槛已上调）', (() => {
+  const ach = game.achievementManager.achievements
+  const byId = id => ach.find(a => a.id === id)
+  return /20 次/.test(byId('perfect_moves_10').description) &&
+    /15 次/.test(byId('streak_10').description) &&
+    /30 次/.test(byId('streak_50').description) &&
+    byId('speed_master').minWins >= 15
+})())
+check('成就单次给币为 5❄（前 20 关原 9 个成就 = 90❄，现减半）',
+  COIN_REWARD.achievement === 5, `${COIN_REWARD.achievement}`)
 check('贝壳托盘有立体珍珠高光', (() => {
   const src = fs.readFileSync(path.join(ROOT, 'js/ui/skin-art.js'), 'utf8')
   return /createRadialGradient/.test(src) && /珍珠高光/.test(src)
@@ -3881,6 +3988,135 @@ game.coinManager.coins = origCoins
 game.coinManager.save()
 if (adPolicyBackup === undefined) storage.delete('adPolicy')
 else storage.set('adPolicy', adPolicyBackup)
+
+// ---------- 存档版本迁移骨架 ----------
+console.log('\n[存档迁移] 启动时版本迁移')
+const MigrationMod = await loadModule(path.join(ROOT, 'js/utils/storage-migration.js'))
+const {
+  migrateStorage, getStorageVersion, CURRENT_STORAGE_VERSION,
+  STORAGE_VERSION_KEY, CRITICAL_KEYS, MIGRATIONS
+} = MigrationMod.namespace
+
+// 备份现场，跑完还原（后面的断言不该受这里的假存档影响）
+// 关键数据 + 现场已有的 level_* 都要清掉：迁移会扫 level_* 反推进度，
+// 留着前面用例写进去的关卡存档会污染「最高通关」的计算
+const migKeys = ['storageVersion', 'storageBackup_v0', 'storageBackup_v1']
+CRITICAL_KEYS.forEach(k => { if (migKeys.indexOf(k) < 0) migKeys.push(k) })
+Array.from(storage.keys()).forEach(k => {
+  if (/^level_\d+$/.test(k) && migKeys.indexOf(k) < 0) migKeys.push(k)
+})
+const migBackup = new Map()
+migKeys.forEach(k => { if (storage.has(k)) migBackup.set(k, storage.get(k)) })
+const resetMigStorage = () => {
+  migKeys.forEach(k => storage.delete(k))
+  Array.from(storage.keys()).forEach(k => { if (/^level_\d+$/.test(k)) storage.delete(k) })
+}
+const restoreMigStorage = () => {
+  migKeys.forEach(k => storage.delete(k))
+  Array.from(storage.keys()).forEach(k => { if (/^level_\d+$/.test(k)) storage.delete(k) })
+  migBackup.forEach((v, k) => storage.set(k, v))
+}
+
+check('迁移版本号与清单对齐（最后一条版本 = 当前版本）',
+  CURRENT_STORAGE_VERSION >= 1 &&
+  MIGRATIONS[MIGRATIONS.length - 1].version === CURRENT_STORAGE_VERSION &&
+  MIGRATIONS.every((m, i) => i === 0 || m.version > MIGRATIONS[i - 1].version),
+  JSON.stringify(MIGRATIONS.map(m => m.version)))
+
+// 1) 全新玩家：只落版本号，不写任何业务默认值
+resetMigStorage()
+const migFresh = migrateStorage()
+check('新玩家：版本从 0 升到当前版本',
+  migFresh.from === 0 && migFresh.to === CURRENT_STORAGE_VERSION &&
+  migFresh.applied.length === MIGRATIONS.length,
+  JSON.stringify(migFresh))
+check('新玩家：不凭空写业务 key（只搬不造）',
+  !storage.has('snowCoins') && !storage.has('playerFood') &&
+  !storage.has('gameProgress') && !storage.has('ownedSkins'))
+check('新玩家：没有可备份数据时不写备份',
+  migFresh.backupKey === '' && !storage.has('storageBackup_v0'))
+
+// 2) 老玩家（v0 存档）：成果原样保留
+resetMigStorage()
+storage.set('gameProgress', { unlockedLevel: 42, currentLevel: 42 })
+storage.set('snowCoins', '137')
+storage.set('playerFood', { fish: 12, squid: 2 })
+storage.set('ownedSkins', ['hat_winter', 'bg_aurora'])
+storage.set('equippedSkin', { penguin: 'hat_winter', stage: null, bg: 'bg_aurora' })
+const migLegacy = migrateStorage()
+check('老玩家：版本升到当前', migLegacy.from === 0 && migLegacy.to === CURRENT_STORAGE_VERSION, JSON.stringify(migLegacy))
+check('老玩家：关卡进度保留', storage.get('gameProgress').unlockedLevel === 42 &&
+  storage.get('gameProgress').currentLevel === 42)
+check('老玩家：雪花币保留且转成数字', storage.get('snowCoins') === 137 &&
+  typeof storage.get('snowCoins') === 'number')
+check('老玩家：食物保留', JSON.stringify(storage.get('playerFood')) === JSON.stringify({ fish: 12, squid: 2 }))
+check('老玩家：已购外观与穿戴保留',
+  JSON.stringify(storage.get('ownedSkins')) === JSON.stringify(['hat_winter', 'bg_aurora']) &&
+  storage.get('equippedSkin').bg === 'bg_aurora')
+check('老玩家：迁移前快照已写入（保留原始值）',
+  migLegacy.backupKey === 'storageBackup_v0' &&
+  storage.get('storageBackup_v0').data.snowCoins === '137' &&
+  storage.get('storageBackup_v0').data.gameProgress.unlockedLevel === 42)
+
+// 3) 幂等：再启动一次什么都不做
+const migAgain = migrateStorage()
+check('幂等：第二次启动不重复迁移', migAgain.from === CURRENT_STORAGE_VERSION &&
+  migAgain.applied.length === 0 && storage.get('snowCoins') === 137)
+check('幂等：已有快照不被覆盖', storage.get('storageBackup_v0').data.snowCoins === '137')
+
+// 4) gameProgress 写坏：从 level_* 反推，不归零
+resetMigStorage()
+storage.set('gameProgress', 'corrupted')
+storage.set('level_1', { stars: 3, bestStars: 3, moves: 4, bestMoves: 4 })
+storage.set('level_3', { stars: 2, bestStars: 2, moves: 9, bestMoves: 9 })
+migrateStorage()
+const migRecovered = storage.get('gameProgress')
+check('进度写坏时从 level_* 反推（最高通关 3 → 解锁 4）',
+  migRecovered && migRecovered.unlockedLevel === 4 && migRecovered.currentLevel === 4,
+  JSON.stringify(migRecovered))
+check('进度写坏时不清空关卡成绩', storage.get('level_1').bestStars === 3 && storage.get('level_3').bestStars === 2)
+
+// 5) 缺字段的进度对象：补齐但不改已有值
+resetMigStorage()
+storage.set('gameProgress', { unlockedLevel: 18 })
+migrateStorage()
+const migFilled = storage.get('gameProgress')
+check('缺字段的进度：补 currentLevel，已有 unlockedLevel 不动',
+  migFilled.unlockedLevel === 18 && migFilled.currentLevel === 18, JSON.stringify(migFilled))
+
+// 6) 回退旧包（存档版本比当前包新）：跳过且不降版本
+resetMigStorage()
+storage.set('storageVersion', 99)
+storage.set('snowCoins', '88')
+const migNewer = migrateStorage()
+check('存档版本更新时跳过迁移', migNewer.skipped === 'newer' && migNewer.applied.length === 0)
+check('存档版本更新时版本号不被写回、数据不被改',
+  storage.get('storageVersion') === 99 && storage.get('snowCoins') === '88')
+
+// 7) 迁移抛错：停在旧版本，下次启动重跑
+resetMigStorage()
+storage.set('snowCoins', '50')
+MIGRATIONS.unshift({ version: 0.5, name: '故意失败', up() { throw new Error('boom') } })
+const migFailedRun = migrateStorage()
+MIGRATIONS.shift()
+check('迁移失败不抛异常、不涨版本',
+  !!migFailedRun.error && migFailedRun.to === 0 && getStorageVersion() === 0,
+  JSON.stringify({ to: migFailedRun.to, v: getStorageVersion() }))
+check('迁移失败不破坏原始数据', storage.get('snowCoins') === '50')
+
+restoreMigStorage()
+
+// 源码级硬约束：只搬不删 / 启动顺序 / 不写死清理
+const migSrc = fs.readFileSync(path.join(ROOT, 'js/utils/storage-migration.js'), 'utf8')
+const gameSrcForMig = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8')
+check('迁移模块不调用 clearStorage / removeStorage（只搬不删）',
+  !/(clearStorage|removeStorage)(Sync)?\s*\(/.test(migSrc))
+check('game.js 的 init() 在 initWechat 之前调用 migrateStorage',
+  /init\(\)\s*\{[\s\S]*?migrateStorage\(\)[\s\S]*?this\.initWechat\(\)/.test(gameSrcForMig) &&
+  gameSrcForMig.indexOf('migrateStorage()') < gameSrcForMig.indexOf('this.initWechat()'))
+check('备份清单覆盖核心成果（关卡/雪花币/食物/外观）',
+  ['gameProgress', 'snowCoins', 'playerFood', 'ownedSkins', 'checkin']
+    .every(k => CRITICAL_KEYS.indexOf(k) >= 0))
 
 console.log(`\n===== 结果：${passed} 通过 / ${failed} 失败 =====`)
 process.exit(failed === 0 ? 0 : 1)

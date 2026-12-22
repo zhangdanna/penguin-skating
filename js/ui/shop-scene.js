@@ -24,9 +24,9 @@ import { drawBackgroundSwatch, drawTrayTexture, drawCoinIcon } from './skin-art'
  *   面板 16~644
  *     ├ 标题「商城」96 + 右侧雪花币余额
  *     ├ 分类胶囊（企鹅 / 展台 / 背景）126~158
- *     ├ 商品网格 172~512（2 列 × 2 行，卡片 148×164）
- *     ├ 「更多外观」占位 528~570
- *     └ 底部说明 602 / 617
+ *     ├ 商品网格 172~512（2 列 × 2 行可视，超出上下滑动；企鹅页签 8 件 = 4 行）
+ *     ├ 「怎么赚雪花币」引导卡 520~598
+ *     └ 底部说明 610 / 625
  *
  * 三条产品约束（写在这里，改版时别越线）：
  *   1. **只卖外观**，不卖鱼、不卖复活、不卖提示券 —— 商城不出现任何影响难度的商品
@@ -45,17 +45,21 @@ const TAB_LABELS = [
 ]
 
 const GRID = { x: 34, y: 172, cellW: 148, cellH: 164, gapX: 11, gapY: 12 }
-const PLACEHOLDER = { x: 34, y: 528, width: 307, height: 42 }
-const FOOT_Y = 602
+/** 网格可视区高度：正好 2 行（172~512），超出部分上下滑动查看 */
+const GRID_VIEW = { y: GRID.y, height: 340 }
+/** 滚动惯性衰减系数与停止阈值 */
+const SCROLL_FRICTION = 0.92
+const SCROLL_MIN_VELOCITY = 0.05
+const PLACEHOLDER = { x: 34, y: 520, width: 307, height: 78 }
+const FOOT_Y = 610
 
 /**
- * 「看广告 +10❄」按钮：塞进「怎么赚雪花币」引导卡的标题行右侧
+ * 「看广告 +10❄」按钮：放在「怎么赚雪花币」引导卡的标题行右侧
  *
- * 引导卡本身只有 62 高（标题 + 两行产出说明），没有第三行空间；把按钮
- * 放到标题行右侧既不扩卡片、也不动商品网格，玩家问「怎么赚雪花币」时
- * 第一眼就能看到这个主动加速入口。
+ * 引导卡 78 高：标题行（按钮 26 高）占上部，两行产出说明在下方各留
+ * 10px+ 的间距；按钮底部与第一行文字之间留出约 11px，不再贴脸。
  */
-const AD_BTN = { x: PLACEHOLDER.x + PLACEHOLDER.width - 120, y: 528, width: 112, height: 24 }
+const AD_BTN = { x: PLACEHOLDER.x + PLACEHOLDER.width - 120, y: 528, width: 112, height: 26 }
 
 /** 关闭圆：与成就/签到弹层同一套口径（判定半径比视觉大 6px） */
 const CLOSE = { size: 28, inset: 10, reserve: 50 }
@@ -155,6 +159,11 @@ export default class ShopScene {
     this.isVisible = false
     this.activeTab = 'penguin'
 
+    /** 网格纵向滚动（企鹅页签 8 件 = 4 行，可视 2 行） */
+    this.scrollY = 0
+    this.velocity = 0
+    this.drag = null
+
     /** 飘字提示：{ text, start, tone } */
     this.toast = null
 
@@ -178,10 +187,40 @@ export default class ShopScene {
     this.isVisible = true
     this.toast = null
     this.activeTab = 'penguin'
+    this.scrollY = 0
+    this.velocity = 0
+    this.drag = null
   }
 
   onExit() {
     this.isVisible = false
+    this.drag = null
+    this.velocity = 0
+  }
+
+  /** 当前页签全部商品的总高度（含行间距） */
+  getContentHeight() {
+    const rows = Math.max(1, Math.ceil(this.getVisibleItems().length / 2))
+    return rows * GRID.cellH + (rows - 1) * GRID.gapY
+  }
+
+  /** 最大可滚动距离（0 表示当前页签无需滚动） */
+  getMaxScroll() {
+    return Math.max(0, this.getContentHeight() - GRID_VIEW.height)
+  }
+
+  /** 设置滚动位置（自动夹在 [0, maxScroll]） */
+  setScroll(y) {
+    const max = this.getMaxScroll()
+    this.scrollY = Math.max(0, Math.min(max, y))
+    return this.scrollY
+  }
+
+  /** 重置滚动（切页签 / 重新进入时回到顶部） */
+  resetScroll() {
+    this.scrollY = 0
+    this.velocity = 0
+    this.drag = null
   }
 
   close() {
@@ -210,7 +249,8 @@ export default class ShopScene {
     const row = Math.floor(index / 2)
     return {
       x: GRID.x + col * (GRID.cellW + GRID.gapX),
-      y: GRID.y + row * (GRID.cellH + GRID.gapY),
+      // 减去滚动偏移：返回的是屏幕（设计稿）上的可视位置，渲染与命中判定共用
+      y: GRID.y + row * (GRID.cellH + GRID.gapY) - this.scrollY,
       w: GRID.cellW,
       h: GRID.cellH
     }
@@ -241,14 +281,14 @@ export default class ShopScene {
   /**
    * 卡片左上角的小标签：给同页商品一点性格，别四张卡像同一个模板复制
    *
-   * 档位跟着定价走（P2 上调后是 60 / 80 / 120 / 150 / 200）：
-   * 200 = 臻选、120~150 = 人气、60~80 = 新品。阈值写死没关系，但**必须**
+   * 档位跟着定价走（当前是 60 / 140 / 200 / 260 / 380）：
+   * 380 = 臻选、200~260 = 人气、60~140 = 新品。阈值写死没关系，但**必须**
    * 让每一档都有商品落进来，否则整页标签会退化成同一个词。
    */
   getItemTag(item) {
     if (item.limited) return { text: '限定', bg: 'rgba(167,139,250,0.20)', fg: COLORS.lavenderDeep }
-    if (item.price >= 200) return { text: '臻选', bg: 'rgba(255,255,255,0.72)', fg: COLORS.orangeDeep }
-    if (item.price >= 120) return { text: '人气', bg: 'rgba(255,201,74,0.28)', fg: COLORS.yellowInk }
+    if (item.price >= 380) return { text: '臻选', bg: 'rgba(255,255,255,0.72)', fg: COLORS.orangeDeep }
+    if (item.price >= 200) return { text: '人气', bg: 'rgba(255,201,74,0.28)', fg: COLORS.yellowInk }
     return { text: '新品', bg: 'rgba(47,191,155,0.18)', fg: COLORS.mintDeep }
   }
 
@@ -303,6 +343,14 @@ export default class ShopScene {
   update() {
     if (!this.isVisible) return
     if (this.toast && Date.now() - this.toast.start > TOAST_MS) this.toast = null
+
+    // 松手后的滚动惯性：只在没有按住时生效，撞到上下边界即停
+    if (!this.drag && Math.abs(this.velocity) > SCROLL_MIN_VELOCITY) {
+      this.setScroll(this.scrollY - this.velocity)
+      if (this.scrollY <= 0 || this.scrollY >= this.getMaxScroll()) this.velocity = 0
+      else this.velocity *= SCROLL_FRICTION
+      if (Math.abs(this.velocity) <= SCROLL_MIN_VELOCITY) this.velocity = 0
+    }
   }
 
   render(ctx) {
@@ -413,11 +461,43 @@ export default class ShopScene {
 
   renderGrid(ctx, time) {
     const items = this.getVisibleItems()
+    const maxScroll = this.getMaxScroll()
+    if (this.scrollY > maxScroll) this.scrollY = maxScroll
+
+    // 网格裁剪在 2 行可视区内：滚出上下边界的卡片不会被画到引导卡/页签上
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(GRID.x - 2, GRID_VIEW.y - 4, GRID.cellW * 2 + GRID.gapX + 4, GRID_VIEW.height + 8)
+    ctx.clip()
 
     items.forEach((item, index) => {
       const rect = this.getCardRect(index)
+      // 完全滚出可视区的卡片直接跳过（企鹅页签 8 件，一屏只画 4~5 张）
+      if (rect.y + rect.h < GRID_VIEW.y - 4 || rect.y > GRID_VIEW.y + GRID_VIEW.height + 4) return
       this.renderCard(ctx, item, rect, time)
     })
+
+    ctx.restore()
+
+    this.renderScrollbar(ctx)
+  }
+
+  /**
+   * 右侧细滚动条：只有当前页签内容超过 2 行时才出现
+   * 位置在网格右缘与面板右缘之间（341~359），不压卡片也不压关闭按钮
+   */
+  renderScrollbar(ctx) {
+    const max = this.getMaxScroll()
+    if (max <= 0) return
+
+    const x = GRID.x + GRID.cellW * 2 + GRID.gapX + 7
+    const trackY = GRID_VIEW.y + 6
+    const trackH = GRID_VIEW.height - 12
+    fillRoundRect(ctx, x, trackY, 4, trackH, 2, 'rgba(31, 58, 95, 0.08)')
+
+    const thumbH = Math.max(28, trackH * GRID_VIEW.height / this.getContentHeight())
+    const thumbY = trackY + (trackH - thumbH) * (this.scrollY / max)
+    fillRoundRect(ctx, x, thumbY, 4, thumbH, 2, 'rgba(44, 156, 214, 0.45)')
   }
 
   /**
@@ -613,8 +693,8 @@ export default class ShopScene {
    *     会空一段，但引导固定在 528 反而更像「每页都有的说明」
    */
   renderEarnHint(ctx) {
-    const y = 522
-    const h = 62
+    const y = PLACEHOLDER.y
+    const h = PLACEHOLDER.height
 
     fillRoundRect(ctx, PLACEHOLDER.x, y, PLACEHOLDER.width, h, 16, 'rgba(255, 255, 255, 0.62)')
     ctx.setLineDash([6, 4])
@@ -630,13 +710,14 @@ export default class ShopScene {
     )
     ctx.setLineDash([])
 
-    // 标题 + 雪花图标
-    drawCoinIcon(ctx, PLACEHOLDER.x + 20, y + 18, 6.6)
+    // 标题 + 雪花图标（与右上角广告按钮同一水平中线）
+    const titleY = y + 21
+    drawCoinIcon(ctx, PLACEHOLDER.x + 20, titleY, 6.6)
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     ctx.fillStyle = COLORS.navy
     ctx.font = font(12.5)
-    ctx.fillText('怎么赚雪花币', PLACEHOLDER.x + 32, y + 18)
+    ctx.fillText('怎么赚雪花币', PLACEHOLDER.x + 32, titleY)
 
     // 数字直接从产出表读：调数值时只改 coin-manager / checkin-manager，
     // 这张引导卡不会跟着写错（上一版这里是硬编码的，改完数值就成了假话）
@@ -647,10 +728,10 @@ export default class ShopScene {
     ctx.font = font(10.5, 'normal')
     ctx.fillText(
       `首通 +${COIN_REWARD.firstClear}　·　首通三星 +${COIN_REWARD.firstThreeStar}　·　解锁成就 +${COIN_REWARD.achievement}`,
-      PLACEHOLDER.x + 18, y + 38)
+      PLACEHOLDER.x + 18, y + 50)
     ctx.fillText(
       `签到 D${day4 ? day4.day : 4} +${day4 ? day4.coins : 0}　·　满签 D${day7 ? day7.day : 7} +${day7 ? day7.coins : 0}　·　新手礼 +${COIN_REWARD.starter}`,
-      PLACEHOLDER.x + 18, y + 54)
+      PLACEHOLDER.x + 18, y + 65)
 
     this.renderAdButton(ctx)
   }
@@ -858,11 +939,14 @@ export default class ShopScene {
     }
 
     const items = this.getVisibleItems()
-    for (let i = 0; i < items.length; i++) {
-      const rect = this.getCardRect(i)
-      if (t.clientX >= rect.x && t.clientX <= rect.x + rect.w &&
-          t.clientY >= rect.y && t.clientY <= rect.y + rect.h) {
-        return { type: 'item', item: items[i] }
+    // 只有落在网格可视区（2 行）内的点击才命中卡片，避免点到滚动区外/引导卡上误买
+    if (t.clientY >= GRID_VIEW.y && t.clientY <= GRID_VIEW.y + GRID_VIEW.height) {
+      for (let i = 0; i < items.length; i++) {
+        const rect = this.getCardRect(i)
+        if (t.clientX >= rect.x && t.clientX <= rect.x + rect.w &&
+            t.clientY >= rect.y && t.clientY <= rect.y + rect.h) {
+          return { type: 'item', item: items[i] }
+        }
       }
     }
 
@@ -882,16 +966,59 @@ export default class ShopScene {
 
   onTouchStart(touch) {
     if (!this.isVisible) return false
-    // 命中判定全部在 onTouchEnd 做：商城没有拖拽，按下态不值得单独维护
+
+    // 记录起点：命中判定仍然只在 onTouchEnd 做（商城没有按下态），
+    // 这里只为纵向滚动拿到起止位移
+    const t = stage().unproject(touch)
+    this.velocity = 0
+    this.drag = {
+      startX: t.clientX,
+      startY: t.clientY,
+      startScroll: this.scrollY,
+      lastY: t.clientY,
+      lastTime: Date.now(),
+      velocity: 0,
+      moved: false
+    }
     return true
   }
 
   onTouchMove(touch) {
-    if (!this.isVisible) return
+    if (!this.isVisible || !this.drag) return
+
+    const t = stage().unproject(touch)
+    const drag = this.drag
+    const dx = t.clientX - drag.startX
+    const dy = t.clientY - drag.startY
+
+    // 超过阈值且以纵向为主才算滚动，避免横向误触；
+    // 当前页签无需滚动时也标记 moved，防止拖动被当成点击误买
+    if (!drag.moved) {
+      if (Math.abs(dy) <= 6 || Math.abs(dy) <= Math.abs(dx)) return
+      drag.moved = true
+    }
+    if (this.getMaxScroll() <= 0) return
+
+    const now = Date.now()
+    const dt = Math.max(1, now - drag.lastTime)
+    const deltaY = t.clientY - drag.lastY
+    drag.velocity = (deltaY / dt) * 16
+    drag.lastY = t.clientY
+    drag.lastTime = now
+
+    this.setScroll(drag.startScroll - dy)
   }
 
   onTouchEnd(touch) {
     if (!this.isVisible) return false
+
+    const drag = this.drag
+    this.drag = null
+    // 刚刚拖动过：这次抬手只结束滚动（带惯性），不触发点击
+    if (drag && drag.moved) {
+      this.velocity = drag.velocity
+      return true
+    }
 
     const t = stage().unproject(touch)
     const hit = this.hitTest(t)
@@ -908,6 +1035,7 @@ export default class ShopScene {
     if (hit.type === 'tab') {
       this.activeTab = hit.key
       this.toast = null
+      this.resetScroll()
       return true
     }
     if (hit.type === 'item') {

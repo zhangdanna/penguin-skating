@@ -346,6 +346,11 @@ export function drawOceanMotion(ctx, time) {
     ctx.fill()
   }
 
+  // 节日背景氛围：水体本身仍按「上浅下深」自然规律，装饰只走动态层
+  const bgId = getCurrentBgId()
+  if (bgId === 'bg_xmas') drawXmasGlow(ctx, time, width, height)
+  else if (bgId === 'bg_spring') drawSpringPetals(ctx, time, width, height)
+
   // 两条游动的小鱼（在展台后方穿行，被棋盘遮挡一部分，更自然）
   const faX = ((time * 22 + 60) % (width + 140)) - 70
   const faY = height * 0.26 + Math.sin(time * 0.9) * 10
@@ -356,6 +361,74 @@ export function drawOceanMotion(ctx, time) {
   drawFish(ctx, fbX, fbY, 10, '#FFD24A', '#E5A72B', time * 7 + 1, true)
 
   drawSeaweed(ctx, time, width, height)
+}
+
+/**
+ * 圣诞夜氛围（动态层）：暖金灯光倒影 + 缓缓飘落的雪花
+ *
+ * 不改变水体蓝调：灯影只在上半屏做低透明度径向光晕（不用 shadowBlur），
+ * 雪花限制在画面上部 60%，不干扰棋盘可读性。
+ */
+function drawXmasGlow(ctx, time, width, height) {
+  ctx.save()
+
+  const lights = [
+    [0.16, 0.10, '#FFE39A'], [0.34, 0.16, '#FF9F8A'], [0.52, 0.09, '#FFE39A'],
+    [0.7, 0.17, '#FFD24A'], [0.86, 0.11, '#FF9F8A']
+  ]
+  lights.forEach(([fx, fy, color], i) => {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 1.4 + i * 1.7)
+    const x = width * fx + Math.sin(time * 0.4 + i) * 6
+    const y = height * fy + Math.cos(time * 0.5 + i * 1.3) * 4
+    const r = 16 + (i % 2) * 5
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, color)
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    ctx.globalAlpha = 0.18 + 0.16 * pulse
+    ctx.fillStyle = g
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  })
+
+  for (let i = 0; i < 10; i++) {
+    const x = ((i * 71 + Math.sin(time * 0.5 + i) * 18) % (width + 20)) - 10
+    const y = ((time * (8 + (i % 3) * 4) + i * 67) % (height * 0.62))
+    ctx.globalAlpha = 0.36 + (i % 3) * 0.12
+    drawSnowflake(ctx, x, y, 3 + (i % 3) * 1.1, '#FFFFFF', 1.1)
+  }
+
+  ctx.restore()
+}
+
+/**
+ * 迎春海域氛围（动态层）：水面暖阳倒影 + 斜向飘落的粉色花瓣
+ */
+function drawSpringPetals(ctx, time, width, height) {
+  ctx.save()
+
+  const sun = ctx.createRadialGradient(width * 0.78, height * 0.08, 0, width * 0.78, height * 0.08, 110)
+  sun.addColorStop(0, 'rgba(255, 224, 160, 0.42)')
+  sun.addColorStop(1, 'rgba(255, 224, 160, 0)')
+  ctx.fillStyle = sun
+  ctx.fillRect(0, 0, width, height * 0.45)
+
+  for (let i = 0; i < 12; i++) {
+    const speed = 12 + (i % 4) * 5
+    const x = ((i * 53 + time * (8 + (i % 3) * 4) + Math.sin(time * 0.9 + i) * 20) % (width + 40)) - 20
+    const y = ((time * speed + i * 61) % (height * 0.8))
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(time * 0.8 + i)
+    ctx.globalAlpha = 0.72
+    ctx.beginPath()
+    ctx.ellipse(0, 0, 4.4, 2.3, 0, 0, Math.PI * 2)
+    ctx.fillStyle = i % 2 ? '#FFC2D2' : '#FFD9E2'
+    ctx.fill()
+    ctx.restore()
+  }
+
+  ctx.restore()
 }
 
 /**

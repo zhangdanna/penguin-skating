@@ -34,13 +34,20 @@ export const SKIN_CATEGORIES = ['penguin', 'stage', 'bg']
  * `price` 是雪花币价格；`limited` 的只能通过活动/签到获得，商城里显示「满签获得」，
  * 不可购买 —— 限定品一旦能直接买就不叫限定了。
  *
- * 定价口径（P2 重调）：全 7 件合计 840❄。产出侧一周活跃约 60~90❄，
- * 也就是**一两周添一件**，7 件大约要玩到 120 关以后才收齐。
+ * 定价口径（P3 + 圣诞/迎春更新）：全 15 件可买合计 3260❄。产出侧一周活跃约 60~90❄，
+ * 也就是**一两周添一件**，收齐要玩到 400 关以后。
+ * 第一版是 570❄，P2 是 840❄，P3 先到 1020❄；前 20 关实测能攒 190~210❄
+ * （9 个成就 + 新手礼 60 + 首通/三星 60），所以成就给币砍半到 5❄ 后，
+ * 价格再提一档到 1440❄，前 20 关收入约 140~160❄，正好「二十关添一件」。
+ * 圣诞更新追加 3 件（姜饼托盘 220 / 礼盒托盘 320 / 圣诞夜 300），
+ * 并把贝壳托盘 380↔深海夜 260 互换（贝壳是人气档 260，深海夜升臻选 380）；
+ * 随后补充 4 个节日企鹅配件 + 迎春海域（企鹅页签 8 件，商城网格可上下滚动）。
  * 第一版是 570❄ 配「首通 +2 / 三星 +3 / 成就 +20」，60 关左右就能买空，
  * 玩家反馈「皮肤很快就买齐了，收集没意思」—— 收集线必须比主线长。
  *
  * 唯一的硬约束：最便宜的一件（60）必须能被「新手礼 60 + 首通 3 关」当天买下，
  * 否则 D1 拿不到第一件外观，收集循环在建立起来之前就断了。
+ * （节日补充：企鹅 4 件 麋鹿角 / 冬青花环 / 桃花枝 / 醒狮帽；展台 姜饼/礼盒托盘；背景 圣诞夜 / 迎春海域）
  */
 export const SKIN_ITEMS = [
   {
@@ -54,15 +61,43 @@ export const SKIN_ITEMS = [
     id: 'glasses_round',
     category: 'penguin',
     name: '圆墨镜',
-    price: 80,
+    price: 140,
     desc: '滑冰也要有型'
   },
   {
     id: 'headphones',
     category: 'penguin',
     name: '耳机',
-    price: 150,
+    price: 260,
     desc: '自带 BGM 的企鹅'
+  },
+  {
+    id: 'antlers',
+    category: 'penguin',
+    name: '麋鹿角',
+    price: 140,
+    desc: '圣诞麋鹿的小树枝角'
+  },
+  {
+    id: 'holly',
+    category: 'penguin',
+    name: '冬青花环',
+    price: 180,
+    desc: '绿叶红果，圣诞花环戴头上'
+  },
+  {
+    id: 'blossom',
+    category: 'penguin',
+    name: '桃花枝',
+    price: 120,
+    desc: '折一枝桃花，迎接春天'
+  },
+  {
+    id: 'lion_hat',
+    category: 'penguin',
+    name: '醒狮帽',
+    price: 280,
+    desc: '红金狮头，春节醒狮纳福'
   },
   {
     id: 'hat_santa',
@@ -76,29 +111,57 @@ export const SKIN_ITEMS = [
     id: 'tray_coral',
     category: 'stage',
     name: '珊瑚托盘',
-    price: 120,
+    price: 200,
     desc: '更深的珊瑚色，展台更醒目'
   },
   {
     id: 'tray_shell',
     category: 'stage',
     name: '贝壳托盘',
-    price: 200,
+    price: 260,
     desc: '暖白贝壳纹，冰块落上去更亮'
+  },
+  {
+    id: 'tray_ginger',
+    category: 'stage',
+    name: '姜饼托盘',
+    price: 220,
+    desc: '糖霜与糖珠，圣诞限定风味'
+  },
+  {
+    id: 'tray_gift',
+    category: 'stage',
+    name: '礼盒托盘',
+    price: 320,
+    desc: '红丝绒配金丝带，像拆礼物'
   },
   {
     id: 'bg_aurora',
     category: 'bg',
     name: '极光海域',
-    price: 80,
+    price: 140,
     desc: '水色换成青绿'
   },
   {
     id: 'bg_deep',
     category: 'bg',
     name: '深海夜',
-    price: 150,
+    price: 380,
     desc: '更深的海水，冰块更亮'
+  },
+  {
+    id: 'bg_xmas',
+    category: 'bg',
+    name: '圣诞夜',
+    price: 300,
+    desc: '月光雪夜海面，水面浮着暖灯与雪花'
+  },
+  {
+    id: 'bg_spring',
+    category: 'bg',
+    name: '迎春海域',
+    price: 260,
+    desc: '晨光暖金映进清透春水，花瓣飘落'
   }
 ]
 
@@ -127,6 +190,22 @@ export const TRAY_PALETTES = {
     edge: 'rgba(178, 128, 66, 0.94)',
     shadow: 'rgba(178, 128, 66, 0.18)',
     inner: 'rgba(255, 255, 255, 0.96)'
+  },
+  // 姜饼：暖棕饼干底 + 白色糖霜（仍满足 R>G>B 暖色约束）
+  tray_ginger: {
+    top: '#F8D9AE',
+    bottom: '#DFA067',
+    edge: 'rgba(150, 92, 40, 0.94)',
+    shadow: 'rgba(150, 92, 40, 0.20)',
+    inner: 'rgba(255, 247, 233, 0.94)'
+  },
+  // 礼盒：红丝绒 + 金边（圣诞红仍是暖色）
+  tray_gift: {
+    top: '#FFC2AE',
+    bottom: '#E56E5E',
+    edge: 'rgba(170, 45, 35, 0.94)',
+    shadow: 'rgba(170, 45, 35, 0.20)',
+    inner: 'rgba(255, 244, 236, 0.94)'
   }
 }
 
@@ -156,6 +235,27 @@ export const BG_PALETTES = {
       [0.4, '#3E7FC4'],
       [0.75, '#1D4A8C'],
       [1, '#0E2358']
+    ]
+  },
+  // 圣诞夜：按水体透光规律「上浅下深」—— 月光雪白 → 浅蓝 → 深蓝 → 靛蓝，
+  // 圣诞氛围交给动态层的暖金灯光倒影与雪花（不再把水染成红紫色）
+  bg_xmas: {
+    top: '#E6F1FF', mid: '#7FA6E8', bottom: '#131F4A',
+    stops: [
+      [0, '#E6F1FF'],
+      [0.3, '#7FA6E8'],
+      [0.65, '#31549E'],
+      [1, '#131F4A']
+    ]
+  },
+  // 迎春海域：晨光暖金打在水面 → 清透春水青绿 → 深处蓝绿（自然透光 + 春天色）
+  bg_spring: {
+    top: '#FFE9C8', mid: '#8FDCCB', bottom: '#2B86A8',
+    stops: [
+      [0, '#FFE9C8'],
+      [0.3, '#A9E8D4'],
+      [0.65, '#58C0C2'],
+      [1, '#2B86A8']
     ]
   }
 }

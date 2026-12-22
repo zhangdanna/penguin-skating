@@ -180,6 +180,21 @@ game.js
 > 不要给签到另存一份日期 —— 两个键一定会漂。
 > 增长模块后续要加的键（雪花钱 / 外观 / 提示券）见 `docs/GROWTH.md` 附录，实现时补进上表。
 
+### 4.1 存档版本与迁移（`js/utils/storage-migration.js`）
+
+存档版本号存在 `storageVersion`（单个数字，别改名）。`game.js` 的 `init()` 第一行调用
+`migrateStorage()`，早于任何会读存档的代码。改存档结构时的规矩：
+
+1. **不要改已有键名**。非要改，在迁移里把旧键的值搬到新键，旧键留着不删。
+2. 要改形状就 `CURRENT_STORAGE_VERSION` +1，并在 `MIGRATIONS` 末尾追加一条
+   `{ version, name, up(api) }`；`api` 只有 `get / has / set`，**没有删除接口**（只搬不删）。
+3. 每条迁移必须**幂等**：失败会停在旧版本号、下次启动重跑；抛错不拦启动。
+4. 读到比当前包更大的版本号（玩家回退旧包）直接跳过，不许把版本号写回去。
+5. 升级前自动把 `CRITICAL_KEYS` 快照到 `storageBackup_v{旧版本}`（同版本只写一次，不覆盖）。
+
+`v1`（v0 → v1 基线）只做三件事：`snowCoins` 数字字符串转数字；`gameProgress` 被写坏时
+从 `level_*` 反推进度（不归零）；`gameProgress` 缺字段补齐（已有值不动）。
+
 ---
 
 ## 5. 调参入口

@@ -20,6 +20,7 @@ import CheckinManager from './js/utils/checkin-manager'
 import CoinManager, { COIN_REWARD } from './js/utils/coin-manager'
 import SkinManager from './js/utils/skin-manager'
 import HintManager, { firstHintMove, currentHintMove } from './js/utils/hint-manager'
+import { migrateStorage } from './js/utils/storage-migration'
 import { calcStars } from './js/utils/score'
 import { AD_UNITS } from './js/config'
 
@@ -486,6 +487,9 @@ export default class Main {
    * 初始化游戏
    */
   init() {
+    // 存档版本迁移必须排在最前面：initWechat / AdPolicy / initFood 等都会读本地存档，
+    // 晚一步就会读到迁移前的旧形状。内部吞掉所有异常，迁移失败也不拦启动。
+    migrateStorage()
     this.computeLayout()
     this.initWechat()
     this.initAudio()
@@ -2380,7 +2384,7 @@ export default class Main {
     // 通关解锁的成就不走浮层通知，直接画进结算面板（见 ResultScene.renderAchievements）：
     // 一次通关可能解锁好几个，浮层同时弹会糊住标题，底部还会叠出多层阴影
     const newAchievements = this.flushAchievementRewards({ notify: false })
-    // 成就的 20❄ 已经在 flush 里入账，这里只把它并进「这一局赚了多少」的展示
+    // 成就的雪花币已经在 flush 里入账，这里只把它并进「这一局赚了多少」的展示
     coinGain += newAchievements.length * COIN_REWARD.achievement
 
     // 显示结算界面

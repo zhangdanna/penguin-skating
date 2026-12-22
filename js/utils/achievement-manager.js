@@ -111,14 +111,16 @@ export default class AchievementManager {
       {
         id: 'perfect_moves_10',
         name: '操作大师',
-        description: '10 次以最短步数通关',
+        description: '20 次以最短步数通关',
         icon: '🎪',
         pose: 'hold',
         prop: 'star',
-        quote: '十次满分，手比脑子快。',
+        quote: '二十次满分，手比脑子快。',
         reward: { shrimp: 2 },
-        condition: (stats) => stats.perfectMoves >= 10,
-        progress: (stats) => ({ current: Math.min(stats.perfectMoves, 10), target: 10 })
+        // 3 星 = 步数≤par = 最短步数，原来 10 次在前 20 关必出；提到 20 次，
+        // 让前 20 关不再一关叠好几个成就
+        condition: (stats) => stats.perfectMoves >= 20,
+        progress: (stats) => ({ current: Math.min(stats.perfectMoves, 20), target: 20 })
       },
 
       // 速度相关成就（用时 / par 的比值，不再用绝对秒数）
@@ -143,8 +145,9 @@ export default class AchievementManager {
         prop: 'lightning',
         quote: '光都追不上这一趟。',
         reward: { squid: 1 },
-        // 与「闪电企鹅」错开档位：否则简单关卡一局就能把两个一起点亮
-        minWins: 8,
+        // 与「闪电企鹅」错开档位：否则简单关卡一局就能把两个一起点亮；
+        // 前置门槛提到首通 15 关，避免前 10 关内又白拿一个成就
+        minWins: 15,
         condition: (stats) => stats.bestSpeedRatio > 0 && stats.bestSpeedRatio <= SPEED_RATIO_BLUR
       },
 
@@ -164,26 +167,26 @@ export default class AchievementManager {
       {
         id: 'streak_10',
         name: '连胜达人',
-        description: '连续通关 10 次',
+        description: '连续通关 15 次',
         icon: '💥',
         pose: 'hold',
         prop: 'heart',
-        quote: '十连胜，心跳比冰面还稳。',
+        quote: '十五连胜，心跳比冰面还稳。',
         reward: { shrimp: 2 },
-        condition: (stats) => stats.maxStreak >= 10,
-        progress: (stats) => ({ current: Math.min(stats.maxStreak, 10), target: 10 })
+        condition: (stats) => stats.maxStreak >= 15,
+        progress: (stats) => ({ current: Math.min(stats.maxStreak, 15), target: 15 })
       },
       {
         id: 'streak_50',
         name: '连胜传奇',
-        description: '连续通关 20 次',
+        description: '连续通关 30 次',
         icon: '🌋',
         pose: 'cheer',
         prop: 'confetti',
-        quote: '二十连胜，撒花庆祝。',
+        quote: '三十连胜，撒花庆祝。',
         reward: { squid: 3 },
-        condition: (stats) => stats.maxStreak >= 20,
-        progress: (stats) => ({ current: Math.min(stats.maxStreak, 20), target: 20 })
+        condition: (stats) => stats.maxStreak >= 30,
+        progress: (stats) => ({ current: Math.min(stats.maxStreak, 30), target: 30 })
       },
 
       // 复活相关成就
